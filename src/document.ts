@@ -35,6 +35,15 @@ function integrity(text: string): Diagnostic | undefined {
 		}
 	}
 }
+// Decimal one has exactly one significant digit. Its exponent must move
+// that digit to the units position, even when Number rounds a neighbour to 1.
+function exactlyOne(token: string) {
+	const [mantissa, exponent = "0"] = token.split(/[eE]/);
+	const [whole, fraction = ""] = mantissa.split(".");
+	const digits = whole + fraction;
+	return /^0*10*$/.test(digits) && Number(exponent) === digits.indexOf("1") + 1 - whole.length;
+}
+
 export function parseDocument(bytes: Buffer, diagnostics: Diagnostic[]): unknown {
 	let text: string;
 	try {
@@ -49,7 +58,25 @@ export function parseDocument(bytes: Buffer, diagnostics: Diagnostic[]): unknown
 			diagnostics.push(problem);
 			return;
 		}
-		return JSON.parse(text);
+		const rounded = new WeakSet<object>();
+		const document = JSON.parse(
+			text,
+			function (this: object, key: string, value: unknown, context?: { source?: string }) {
+				if (key === "version" && value === 1 && context?.source && !exactlyOne(context.source)) rounded.add(this);
+				return value;
+			},
+		);
+		if (rounded.has(document)) {
+			diagnostics.push({
+				stage: "structure",
+				code: "UNSUPPORTED_VERSION",
+				severity: "error",
+				path: "/version",
+				message: "The version must equal 1 exactly.",
+			});
+			return;
+		}
+		return document;
 	} catch (e) {
 		diagnostics.push({ stage: "parse", code: "INVALID_JSON", severity: "error", message: (e as Error).message });
 	}

@@ -19,7 +19,7 @@ const callable: Kind[] = ["function", "method", "class", "variable", "property"]
 // Retain combinations that require type information to decide.
 const endpoints: Record<Relationship, [Kind[], Kind[]]> = {
 	IMPORTS: [["file"], ["file", "package"]],
-	CALLS: [local, callable],
+	CALLS: [local.filter((kind) => kind !== "interface" && kind !== "type-alias"), callable],
 	TESTS: [["file"], callable],
 	IMPLEMENTS: [["class"], ["class", "interface", "type-alias"]],
 	EXTENDS: [

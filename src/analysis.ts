@@ -19,27 +19,51 @@ const node = z
 	.refine((n) =>
 		["package", "ipc-channel", "ipc-bridge"].includes(n.kind) ? n.file === undefined : n.file !== undefined,
 	);
+const importKind = z.enum(["runtime", "type-only", "side-effect", "dynamic", "require"]);
+const site = { ...location, from: name.optional() };
+const unresolved = z.discriminatedUnion("kind", [
+	z.looseObject({
+		...site,
+		kind: z.literal("IMPORTS"),
+		importKind,
+		specifier: z.string().optional(),
+		reason: z.enum(["computed-specifier", "unresolved-module", "relative-path", "unknown-package"]),
+	}),
+	z.looseObject({
+		...site,
+		kind: z.literal("CALLS"),
+		endLine: coordinate,
+		endColumn: coordinate,
+		reason: z.enum(["unsupported-scope", "no-local-target"]),
+	}),
+]);
 const evidence = z.looseObject({
 	...location,
 	import: z
 		.looseObject({
 			specifier: z.string(),
-			kind: z.enum(["runtime", "type-only", "side-effect", "dynamic", "require"]),
-			resolution: name,
+			kind: importKind,
+			resolution: z.enum(["typescript", "relative-path", "mdx-declaration", "node-builtin"]),
 		})
 		.optional(),
 });
-const edge = z.looseObject({ from: name, to: name, kind: relationship, evidence: z.array(evidence).min(1) });
+const edge = z
+	.looseObject({ from: name, to: name, kind: relationship, evidence: z.array(evidence).min(1) })
+	.refine((e) => e.evidence.every((site) => (e.kind === "IMPORTS") === (site.import !== undefined)));
 const graph = z
 	.looseObject({
 		configPath: name,
 		sourceFiles: z.array(name),
 		nodes: z.array(node),
 		edges: z.array(edge),
-		unresolved: z.array(z.looseObject({ ...location, kind: relationship, reason: name })),
+		unresolved: z.array(unresolved),
 		diagnostics: z.array(diagnostic).optional(),
 	})
 	.refine((g) => {
+		// Resolved external file targets and fallback paths can be outside
+		// the inventory. Declarations and handlers must belong to a source.
+		const files = new Set(g.sourceFiles);
+		if (g.nodes.some((n) => n.kind !== "file" && n.file !== undefined && !files.has(n.file))) return false;
 		const ids = new Set(g.nodes.map((n) => n.id));
 		return ids.size === g.nodes.length && g.edges.every((e) => ids.has(e.from) && ids.has(e.to));
 	});

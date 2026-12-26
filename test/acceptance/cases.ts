@@ -652,7 +652,7 @@ check(14, "generated local schema and Zod round trip", async (lab, build) => {
 		if (direct !== valid || roundTrip !== valid) differences.push({ label, valid, direct, roundTrip });
 	}
 	assert.deepEqual(differences, []);
-	assert.ok(examples.some(e => e.valid) && examples.some(e => !e.valid));
+	assert.ok(examples.some((e) => e.valid) && examples.some((e) => !e.valid));
 	lab.verified++;
 });
 for (const cmd of ["-validate", "-inspect"])
@@ -701,3 +701,67 @@ check(15, "evidence order and duplicates", (l) => {
 	edge.evidence.push(edge.evidence[0]);
 	assert.deepEqual(l.inspect(p, g, 0, false, { files }), r);
 });
+
+check(2, "exact numeric version before rounding", (l) => {
+	for (const version of ["1.0", "10e-1", "0.00100E+3"]) l.run(json.replace('"version":1', '"version":' + version));
+	for (const version of ["1.00000000000000001", "0.99999999999999999", "100000000000000001e-17"]) {
+		const text = json.replace('"version":1', '"\\u0076ersion":' + version);
+		const { r } = l.run(text, { code: 2 });
+		issue(r, "UNSUPPORTED_VERSION", "structure", "error", { path: "/version" });
+		assert.equal(r.specification.version, null);
+	}
+});
+const position = { file, line: 1, column: 1 };
+const fileNode = { id: "file:" + file, kind: "file", file, name: file };
+for (const [label, extra] of [
+	[
+		"declaration outside inventory",
+		{ nodes: [{ ...position, id: "opaque", file: "src/lost.ts", kind: "function", name: "lost" }] },
+	],
+	["invalid unresolved kind", { unresolved: [{ ...position, kind: "WRITES", reason: "bogus" }] }],
+	[
+		"invalid unresolved reason",
+		{ unresolved: [{ ...position, kind: "CALLS", endLine: 1, endColumn: 4, reason: "bogus" }] },
+	],
+	[
+		"missing import metadata",
+		{ nodes: [fileNode], edges: [{ from: fileNode.id, to: fileNode.id, kind: "IMPORTS", evidence: [position] }] },
+	],
+] as const)
+	check(6, label, (l) => {
+		issue(l.inspect(minimal, graph([file], extra), 4, true), "INVALID_OUTPUT", "analysis");
+	});
+for (const kind of ["interface", "type-alias"])
+	check(10, "non-executable caller " + kind, (l) => {
+		const caller = (kind: string) => ({
+			...minimal,
+			constraints: [{ ...rule, relationships: ["CALLS"], from: { kind }, to: { kind: "function" } }],
+		});
+		l.run(caller("method"));
+		invalid(l, caller(kind), "semantics", "IMPOSSIBLE_ENDPOINTS");
+	});
+check(10, "unverified import target", (l) => {
+	const policy = { ...minimal, constraints: [{ ...rule, relationships: ["IMPORTS"], to: { file: "src/unknown" } }] };
+	const files = { [file]: 'import "./unknown";' };
+	const { r, raw } = l.run(policy, { files, args: ["-inspect", "-strict"] });
+	assert.ok(read(raw).unresolved.some((u: Row) => u.reason === "relative-path"));
+	selection(r, "rule", "to", 0, 1);
+	const verified = l.inspect(
+		{ ...policy, constraints: [{ ...policy.constraints[0], to: { file: "src/unknown.ts" } }] },
+		undefined,
+		0,
+		true,
+		{ files: { ...files, "src/unknown.ts": "export {};" } },
+	);
+	selection(verified, "rule", "to", 1);
+});
+for (const strict of [false, true])
+	check(13, "bounded inventory gap " + strict, (l) => {
+		const files = { [file]: '/// <reference path="../excluded/missing.d.ts" />\nexport {};' };
+		const policy = { ...minimal, scope: { include: ["src/**"] } };
+		const r = l.inspect(api(policy, "src/index.ts"), undefined, 1, strict, { files });
+		issue(r, "MISSING_ENTRY_POINT", "binding", "error", { file: "src/index.ts" });
+		assert.ok(r.diagnostics.some((d: Row) => d.origin?.code === "TS6053"));
+		assert.ok(!r.diagnostics.some((d: Row) => d.coverageGap));
+		l.inspect(policy, undefined, 0, strict, { files });
+	});

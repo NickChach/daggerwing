@@ -5,7 +5,7 @@ import { cases } from "./cases.ts";
 import { instrument, Lab, prepare } from "./harness.ts";
 
 // Deliberately independent of registration. Update when changing the required cases.
-const required = [10, 224, 9, 2, 4, 8, 3, 6, 2, 11, 9, 4, 31, 1, 3];
+const required = [10, 225, 9, 2, 4, 12, 3, 6, 2, 14, 9, 4, 33, 1, 3];
 
 async function audit() {
 	if (process.argv.length !== 3 || process.argv[2] !== "phase-i") {

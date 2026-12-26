@@ -118,18 +118,21 @@ function classify(p: Policy, files: FileRecord[], issues: Diagnostic[]) {
 	});
 }
 
-function interfaces(p: Policy, files: FileRecord[], incomplete: boolean, issues: Diagnostic[]) {
+type InventoryGaps = { unbounded: boolean; missing: Set<string> };
+function interfaces(p: Policy, files: FileRecord[], gaps: InventoryGaps, issues: Diagnostic[]) {
 	const paths = new Map(files.map((f) => [f.file, f]));
 	return ordered(p.interfaces).map(([id, api]) => {
 		const { component } = api;
 		const implemented = files.some(
 			(f) => f.ownership?.state === "assigned" && f.ownership.candidates.includes(component),
 		);
-		const disputed = files.some(
-			(f) =>
-				(f.ownership?.state === "ambiguous" && f.ownership.candidates.includes(component)) ||
-				(f.ownership?.state === "collision" && included(f.file, p.components[component])),
-		);
+		const disputed =
+			[...gaps.missing].some((path) => included(path, p.components[component])) ||
+			files.some(
+				(f) =>
+					(f.ownership?.state === "ambiguous" && f.ownership.candidates.includes(component)) ||
+					(f.ownership?.state === "collision" && included(f.file, p.components[component])),
+			);
 		const entries = new Map<string, number>();
 		api.entryPoints.forEach((s, i) => {
 			if (!entries.has(normal(s))) entries.set(normal(s), i);
@@ -141,7 +144,7 @@ function interfaces(p: Policy, files: FileRecord[], incomplete: boolean, issues:
 				? owner?.state === "assigned" && owner.candidates[0] === component
 					? "bound"
 					: "invalid"
-				: incomplete || (!implemented && disputed)
+				: gaps.unbounded || gaps.missing.has(file) || (!implemented && disputed)
 					? "undetermined"
 					: implemented
 						? "missing"
@@ -188,11 +191,21 @@ function interfaces(p: Policy, files: FileRecord[], incomplete: boolean, issues:
 }
 const inventoryGaps = new Set(["TS6053", "TS18003", "TS5083", "TS5012", "SOLUTION_CONFIG"]);
 export function inspect(p: Policy, project: string, g: Graph, issues: Diagnostic[]) {
-	let incomplete = false;
+	const gaps: InventoryGaps = { unbounded: false, missing: new Set() };
 	for (const origin of g.diagnostics ?? []) {
 		const file = origin.file ? rebase(g.configPath, origin.file) : undefined;
-		const gap = inventoryGaps.has(origin.code);
-		incomplete ||= gap;
+		let gap = inventoryGaps.has(origin.code);
+		if (gap) {
+			// A triple-slash reference is relative to the referring source.
+			// Metalmark supplies the missing name in TS6053's first line.
+			const target =
+				origin.code === "TS6053" ? /^File '(.+)' not found\.(?:\r?\n|$)/.exec(origin.message)?.[1] : undefined;
+			if (target) {
+				const missing = rebase(file ?? g.configPath, target);
+				gap = scopeOf(missing, p.scope) === "governed";
+				if (gap) gaps.missing.add(missing);
+			} else gaps.unbounded = true;
+		}
 		issues.push({
 			code: "ANALYSER_DIAGNOSTIC",
 			stage: "analysis",
@@ -205,7 +218,7 @@ export function inspect(p: Policy, project: string, g: Graph, issues: Diagnostic
 			...(gap ? { coverageGap: true } : {}),
 		});
 	}
-	if (incomplete)
+	if (gaps.unbounded || gaps.missing.size)
 		issues.push({
 			stage: "binding",
 			code: "UNCERTAIN_COVERAGE",
@@ -258,7 +271,7 @@ export function inspect(p: Policy, project: string, g: Graph, issues: Diagnostic
 		files,
 		components,
 		classifications,
-		interfaces: interfaces(p, files, incomplete, issues),
+		interfaces: interfaces(p, files, gaps, issues),
 		selections: select(p, g, bySource, issues),
 	};
 }

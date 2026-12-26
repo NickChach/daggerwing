@@ -5,7 +5,7 @@ import { matches, rebase } from "./paths.ts";
 import { compare, type Diagnostic } from "./report.ts";
 import type { Graph } from "./analysis.ts";
 
-type Element = { kind: Kind; name?: string; record?: FileRecord; path?: string };
+type Element = { unverified?: boolean; kind: Kind; name?: string; record?: FileRecord; path?: string };
 function evaluate(s: Selector, e: Element): boolean | undefined {
 	if ("all" in s) return true;
 	const { kind, name, record, path } = e;
@@ -23,12 +23,24 @@ function evaluate(s: Selector, e: Element): boolean | undefined {
 	return tests.includes(false) ? false : tests.includes(undefined) ? undefined : true;
 }
 export function select(p: Policy, g: Graph, files: Map<string, FileRecord>, diagnostics: Diagnostic[]) {
+	// Only a guessed path may exist for a relative import. An independent
+	// resolution or inventory entry establishes the element even if another
+	// import of the same path fell back.
+	const guessed = new Set<string>(),
+		resolved = new Set<string>();
+	for (const edge of g.edges) {
+		for (const site of edge.evidence) {
+			if (site.import?.resolution === "relative-path") guessed.add(edge.to);
+			else resolved.add(edge.to);
+		}
+	}
 	const elements: Element[] = Array.from(files.values(), (record) => ({ kind: "file", record, path: record.file }));
 	for (const n of g.nodes) {
 		const record = n.file ? files.get(n.file) : undefined;
 		if (n.kind === "file" && record) continue;
 		elements.push({
 			kind: n.kind,
+			unverified: n.kind === "file" && guessed.has(n.id) && !resolved.has(n.id),
 			name: n.name,
 			record,
 			path: record?.file ?? (n.file ? rebase(g.configPath, n.file) : undefined),
@@ -47,8 +59,8 @@ export function select(p: Policy, g: Graph, files: Map<string, FileRecord>, diag
 			for (const e of elements) {
 				if (side === "from" && e.record?.scope !== "governed") continue;
 				const result = evaluate(s, e);
-				if (result) matches++;
-				if (result === undefined) uncertain++;
+				if (result === undefined || (result && e.unverified)) uncertain++;
+				else if (result) matches++;
 			}
 			selections.push({ constraint: c.id, side, matches, uncertain });
 			if (!matches && !uncertain)
