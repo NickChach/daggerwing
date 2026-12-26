@@ -10,15 +10,19 @@
 	},
 	"components": {
 		"cli": {
-			"description": "Parse arguments, read inputs, wire the analyser into the application, render reports and set exit codes.",
+			"description": "Parse arguments, read inputs, supply the analyser to the application, emit formatted reports to stdout or stderr and set process exit codes.",
 			"include": ["src/cli.ts", "src/cli/**", "src/node.d.ts"]
 		},
 		"application": {
-			"description": "Coordinate validation and inspection. Request analysis only after validation succeeds and assemble results with diagnostics and coverage.",
+			"description": "Coordinate validation and inspection, request analysis only after validation succeeds and pass operation results to Reporting. Return the formatted report and operation status to the CLI.",
 			"include": ["src/application.ts", "src/application/**"]
 		},
+		"reporting": {
+			"description": "Own Daggerwing's independently versioned report contract and output structure. Construct and format reports in memory, organising findings, evidence, diagnostics and coverage for presentation.",
+			"include": ["src/reporting.ts", "src/reporting/**"]
+		},
 		"policy": {
-			"description": "Check document integrity, define the Zod grammar and editor schema, and validate references and constraint semantics without loading a project.",
+			"description": "Check document integrity, define the Zod grammar and editor schema, validate references and constraint semantics, and produce diagnostics without loading a project.",
 			"include": ["src/policy.ts", "src/policy/**"]
 		},
 		"metalmark": {
@@ -26,22 +30,28 @@
 			"include": ["src/metalmark.ts", "src/metalmark/**"]
 		},
 		"mapping": {
-			"description": "Resolve scope, ownership, classifications, entry points and selectors against supplied evidence. Preserve uncertainty when coverage is incomplete.",
+			"description": "Resolve scope, ownership, classifications, entry points and selectors against supplied evidence. Produce mapping findings, diagnostics and coverage, preserving uncertainty when evidence is incomplete.",
 			"include": ["src/mapping.ts", "src/mapping/**"]
 		},
 		"model": {
-			"description": "Define the shared in-memory vocabulary for evidence, architectural elements, mapping results and diagnostics.",
+			"description": "Define shared in-memory types for architectural elements, evidence, mapping results, findings, diagnostics and coverage independently of report formats.",
 			"include": ["src/model.ts", "src/model/**"]
 		}
 	},
 	"interfaces": {
 		"commands": { "component": "application", "entryPoints": ["src/application.ts"] },
+		"reports": { "component": "reporting", "entryPoints": ["src/reporting.ts"] },
 		"specification": { "component": "policy", "entryPoints": ["src/policy.ts"] },
 		"analysis": { "component": "metalmark", "entryPoints": ["src/metalmark.ts"] },
 		"bindings": { "component": "mapping", "entryPoints": ["src/mapping.ts"] },
 		"vocabulary": { "component": "model", "entryPoints": ["src/model.ts"] }
 	},
 	"constraints": [
+		{
+			"id": "component-acyclicity",
+			"type": "acyclic",
+			"rationale": "As new workflows and components expand the permitted dependencies, prevent cycles even across different relationship kinds so components can still be tested and changed independently."
+		},
 		{
 			"id": "cli-composition",
 			"type": "allow-only",
@@ -55,8 +65,16 @@
 			"type": "allow-only",
 			"scope": "cross-component",
 			"from": { "component": "application" },
-			"to": { "component": ["policy", "mapping", "model"] },
-			"rationale": "The caller supplies the analysis function so workflows can run against recorded evidence."
+			"to": { "component": ["policy", "mapping", "model", "reporting"] },
+			"rationale": "The caller supplies the analysis function so workflows can run against recorded evidence. The application passes the results to Reporting for presentation."
+		},
+		{
+			"id": "reporting-inputs",
+			"type": "allow-only",
+			"scope": "cross-component",
+			"from": { "component": "reporting" },
+			"to": { "component": "model" },
+			"rationale": "Reporting consumes domain results as values so report versions and formats can evolve independently of analysis, workflow orchestration and output delivery."
 		},
 		{
 			"id": "mapping-inputs",
@@ -84,7 +102,7 @@
 			"id": "in-memory-processing",
 			"type": "forbid",
 			"scope": "external",
-			"from": { "component": ["application", "model"] },
+			"from": { "component": ["application", "model", "reporting"] },
 			"to": { "all": true },
 			"relationships": ["IMPORTS"]
 		},
@@ -122,6 +140,7 @@
 			"relationships": ["IMPORTS"]
 		},
 		{ "id": "command-entry", "type": "access-through", "from": { "all": true }, "interface": "commands" },
+		{ "id": "reporting-entry", "type": "access-through", "from": { "all": true }, "interface": "reports" },
 		{ "id": "policy-entry", "type": "access-through", "from": { "all": true }, "interface": "specification" },
 		{ "id": "analysis-entry", "type": "access-through", "from": { "all": true }, "interface": "analysis" },
 		{ "id": "mapping-entry", "type": "access-through", "from": { "all": true }, "interface": "bindings" },
