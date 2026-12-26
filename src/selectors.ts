@@ -1,0 +1,66 @@
+import { alternatives, type Selector, type Policy, type Kind } from "./schema.ts";
+import { declaration } from "./semantics.ts";
+import { agreement, type FileRecord } from "./model.ts";
+import { matches, rebase } from "./paths.ts";
+import { compare, type Diagnostic } from "./report.ts";
+import type { Graph } from "./analysis.ts";
+
+type Element = { kind: Kind; name?: string; record?: FileRecord; path?: string };
+function evaluate(s: Selector, e: Element): boolean | undefined {
+	if ("all" in s) return true;
+	const { kind, name, record, path } = e;
+	if (s.kind && !alternatives(s.kind).includes(kind)) return false;
+	if (s.file && (!path || !matches(path, alternatives(s.file)))) return false;
+	if (s.name && (!declaration(kind) || !alternatives(s.name).includes(name!))) return false;
+	if (s.package && (kind !== "package" || !alternatives(s.package).includes(name!))) return false;
+	if (!s.component && !s.classification) return true;
+	if (!record?.ownership) return false;
+	const tests = [];
+	if (s.component) tests.push(agreement(record.ownership, alternatives(s.component)));
+	for (const [dimension, ids] of Object.entries(s.classification ?? {})) {
+		tests.push(agreement(record.classifications[dimension], alternatives(ids)));
+	}
+	return tests.includes(false) ? false : tests.includes(undefined) ? undefined : true;
+}
+export function select(p: Policy, g: Graph, files: Map<string, FileRecord>, diagnostics: Diagnostic[]) {
+	const elements: Element[] = Array.from(files.values(), (record) => ({ kind: "file", record, path: record.file }));
+	for (const n of g.nodes) {
+		const record = n.file ? files.get(n.file) : undefined;
+		if (n.kind === "file" && record) continue;
+		elements.push({
+			kind: n.kind,
+			name: n.name,
+			record,
+			path: record?.file ?? (n.file ? rebase(g.configPath, n.file) : undefined),
+		});
+	}
+	const selections = [];
+	for (const [i, c] of p.constraints.entries()) {
+		if (c.type === "acyclic") continue;
+		for (const [side, s] of [
+			["from", c.from],
+			["to", "to" in c ? c.to : undefined],
+		] as const) {
+			if (!s) continue;
+			let matches = 0,
+				uncertain = 0;
+			for (const e of elements) {
+				if (side === "from" && e.record?.scope !== "governed") continue;
+				const result = evaluate(s, e);
+				if (result) matches++;
+				if (result === undefined) uncertain++;
+			}
+			selections.push({ constraint: c.id, side, matches, uncertain });
+			if (!matches && !uncertain)
+				diagnostics.push({
+					stage: "binding",
+					code: "EMPTY_SELECTION",
+					severity: "info",
+					constraint: c.id,
+					path: "/constraints/" + i + "/" + side,
+					message: "No elements match this selector.",
+				});
+		}
+	}
+	return selections.sort((a, b) => compare(a.constraint, b.constraint) || compare(a.side, b.side));
+}

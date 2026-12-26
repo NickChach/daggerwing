@@ -139,7 +139,7 @@ TypeScript project or Git snapshot                 daggerwing.json
 ```
 
 Metalmark is a mandatory direct production dependency. Each Daggerwing release uses the latest Metalmark release available at release time.
-Metalmark's CLI output is authoritative. May that output changes, Daggerwing updates its consumer and release tests alongside it. The
+Metalmark's CLI output is authoritative. When that output changes, Daggerwing updates its consumer and release tests alongside it. The
 version cited in this paper identifies the evidence examined during design.
 
 Daggerwing invokes its own npm-installed Metalmark executable as a subprocess and reads its JSON output. It does not import Metalmark
@@ -793,7 +793,8 @@ debt in Section 8 is a comparison decision, never an implicit exception.
 
 A confirmed violation and incomplete coverage can coexist. The evaluator should retain both. For each applicable constraint, a confirmed
 counterexample establishes a violation. If none is established and a known gap could change the answer, the result is indeterminate.
-Otherwise Section 6.6 distinguishes satisfied constraints from inapplicable ones. Invalid inputs and failed analysis are operational errors.
+Otherwise Section 6.6 distinguishes satisfied constraints from inapplicable ones. Section 9.3 distinguishes an invalid
+policy (`invalid-specification`, exit 2) from failed analysis or unusable analyser output (`operational-error`, exit 4).
 
 Consider a computed import in Orders.
 
@@ -937,8 +938,21 @@ entire invocation.
   pointing to the root-relative project selection. Bind elements, classify files, inspect entry points and report selector matches. Do not
   execute the Phase II constraint operators. A successful child exit can carry diagnostics. Preserve them and distinguish incomplete
   evidence from process failure.
-- `-strict` on inspection blocks on relevant coverage gaps. Zero governed files is one such gap. An empty individual component or a
-  deliberately optional unassigned classification alone is not. Keep external mapper execution disabled.
+- `-strict` blocks inspection on gaps in architectural mapping coverage. Keep external mapper execution disabled in both modes.
+
+The table gives the exit code for each condition in isolation. When conditions coexist, apply Section 9.3 in precedence order.
+For example, `scope.unassigned: "ignore"` suppresses the ownership diagnostic, but strict inspection still blocks if the unknown
+owner prevents Daggerwing from deciding whether a classification is required.
+
+| Inspection condition                                                    | `-inspect` | `-inspect -strict` |
+| ----------------------------------------------------------------------- | ---------- | ------------------ |
+| Unassigned file with `scope.unassigned` set to `ignore` or `warning`      | 0          | 0                  |
+| Unassigned file with `scope.unassigned` set to `error`                    | 1          | 1                  |
+| Ambiguous ownership or missing required classification                   | 1          | 1                  |
+| Indeterminate classification coverage or entry-point readiness           | 0          | 3                  |
+| Zero governed files or an incomplete source inventory affecting mapping  | 0          | 3                  |
+| Empty individual component or absent optional classification             | 0          | 0                  |
+| TypeScript diagnostic or unresolved call unrelated to mapping            | 0          | 0                  |
 
 ### 9.2 Daggerwing reports
 
@@ -1009,6 +1023,12 @@ of contained declarations in `declarations`.
 | `interfaces`      | One `{id, component, entryPoints}` per interface. Each entry is `{file, state}` with state `bound`, `planned`, `missing`, `invalid` or `undetermined` according to Section 5.5.                                          |
 | `selections`      | One `{constraint, side, matches, uncertain}` per explicit element selector. Use `from` or `to` for side. Count distinct definite and possible-only elements before relationship traversal. Include inventory-only files. |
 | `diagnostics`     | One record per issue as defined below. Preserve original Metalmark diagnostics within their corresponding records.                                                                                                       |
+
+Evaluate each selector independently over governed file-backed elements for `from` and all known elements for `to`. Count each
+distinct element once in `matches` if the predicate is true or in `uncertain` if it is unknown. Apply no relationship, operator or
+constraint-scope filters to these counts. In Commerce, the `from` selector of `payments-entry` has two matches and zero uncertain
+elements. Both `src/orders/CancelOrder.ts` and its `cancelOrder` function belong to Orders. Only the file can originate an
+`IMPORTS` occurrence when Phase II evaluates the rule.
 
 Sort records by ID, paths by normalised path then source identity, selections by constraint then side, and alternatives by value. Sort
 diagnostics by stage order, code, property path, file, line and column, with absent fields first. Use Unicode code-point ordering for
@@ -1107,7 +1127,8 @@ enabling enforcement.
 **Acceptance criteria** — `npm run audit -- phase-i`
 
 Each row requires every listed observation. Pair accepted inputs with rejected or deliberately unchanged controls. Run the Commerce policy
-and source inventory in Sections 5.6–5.7 as the shared positive fixture.
+and source inventory in Sections 5.6–5.7 as the shared positive fixture. For I.10 verify the `payments-entry` selector counts in
+Section 9.2. For I.13 test both modes for every condition in Section 9.1, including the interaction with ignored ownership.
 
 | ID   | Required observation                                                                                                                                                                                                                          |
 | ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

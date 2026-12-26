@@ -1,0 +1,64 @@
+{
+	"version": 1,
+	"name": "Commerce",
+	"project": "./tsconfig.json",
+	"scope": {
+		"include": ["src/orders/**", "src/payments/**"],
+		"unassigned": "error"
+	},
+	"components": {
+		"orders": { "include": ["src/orders/**"] },
+		"payments": { "include": ["src/payments/**"] }
+	},
+	"classifications": {
+		"layer": {
+			"requiredFor": {
+				"component": "payments",
+				"exclude": ["src/payments/index.ts"]
+			},
+			"values": {
+				"application": { "include": ["src/payments/application/**"] },
+				"infrastructure": { "include": ["src/payments/infrastructure/**"] }
+			}
+		}
+	},
+	"interfaces": {
+		"payments-api": {
+			"component": "payments",
+			"entryPoints": ["src/payments/index.ts"]
+		}
+	},
+	"constraints": [
+		{
+			"id": "payments-entry",
+			"type": "access-through",
+			"from": { "component": "orders" },
+			"interface": "payments-api"
+		},
+		{
+			"id": "orders-provider-calls",
+			"type": "forbid",
+			"from": { "component": "orders" },
+			"to": {
+				"component": "payments",
+				"classification": { "layer": "infrastructure" }
+			},
+			"relationships": ["CALLS"],
+			"rationale": "Refunds must pass through the Payments application layer for auditing."
+		},
+		{
+			"id": "orders-external-imports",
+			"type": "allow-only",
+			"scope": "external",
+			"from": { "component": "orders" },
+			"to": { "package": "node:crypto" },
+			"relationships": ["IMPORTS"]
+		},
+		{
+			"id": "business-cycles",
+			"type": "acyclic",
+			"components": ["orders", "payments"],
+			"relationships": ["IMPORTS"]
+		}
+	]
+}
