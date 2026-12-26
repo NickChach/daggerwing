@@ -928,6 +928,9 @@ review of business behaviour necessary.
 
 ### 9.1 Phase I command contract
 
+The standalone `daggerwing -help` flag prints plain-text usage and exit codes from any directory and exits with code 0.
+It reads no policy and starts no analysis. The JSON report contract below applies to all other invocations.
+
 Run exactly one of `daggerwing -validate` or `daggerwing -inspect [-strict]` from the TypeScript project root. Reject missing, repeated,
 combined or unknown options and positional arguments. There is no policy path option. Read the policy once and use that document for the
 entire invocation.

@@ -28,12 +28,33 @@ function finish(code: number, result?: ReturnType<typeof inspect>) {
 	);
 }
 function main() {
+	if (args.length === 1 && args[0] === "-help") {
+		console.log(`Daggerwing checks the architectural mapping of a TypeScript project.
+
+Usage:
+  daggerwing -help               Show this help from any directory.
+  daggerwing -validate           Check the policy without analysing source files.
+  daggerwing -inspect            Validate the policy and report ownership, classifications,
+                                 entry points and selector matches.
+  daggerwing -inspect -strict    Also fail when mapping coverage is incomplete.
+
+Run -validate and -inspect from the directory containing daggerwing.json.
+Both write a JSON report to stdout. The default project is ./tsconfig.json.
+
+Exit codes:
+  0  Success
+  1  Mapping error
+  2  Missing or invalid policy
+  3  Incomplete mapping coverage in strict mode
+  4  Invalid arguments or operational failure`);
+		return;
+	}
 	if (!command || (args.length !== 1 && !(command === "inspect" && args.length === 2 && args[1] === "-strict"))) {
 		diagnostics.push({
 			stage: "invocation",
 			code: "INVALID_ARGUMENTS",
 			severity: "error",
-			message: "Use daggerwing -validate or daggerwing -inspect [-strict].",
+			message: "Run daggerwing -help for usage.",
 		});
 		return finish(4);
 	}
