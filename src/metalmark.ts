@@ -2,8 +2,7 @@ import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { z } from "zod";
-import { elements, relationship } from "./schema.ts";
-import type { Diagnostic } from "./report.ts";
+import { elementKinds, relationshipKinds, type Diagnostic, type Graph } from "./model.ts";
 
 const name = z.string().min(1);
 const coordinate = z.int().positive();
@@ -15,7 +14,7 @@ const diagnostic = z.looseObject({
 	...z.object(location).partial().shape,
 });
 const node = z
-	.looseObject({ id: name, kind: elements, name: z.string(), ...z.object(location).partial().shape })
+	.looseObject({ id: name, kind: z.enum(elementKinds), name: z.string(), ...z.object(location).partial().shape })
 	.refine((n) =>
 		["package", "ipc-channel", "ipc-bridge"].includes(n.kind) ? n.file === undefined : n.file !== undefined,
 	);
@@ -48,7 +47,7 @@ const evidence = z.looseObject({
 		.optional(),
 });
 const edge = z
-	.looseObject({ from: name, to: name, kind: relationship, evidence: z.array(evidence).min(1) })
+	.looseObject({ from: name, to: name, kind: z.enum(relationshipKinds), evidence: z.array(evidence).min(1) })
 	.refine((e) => e.evidence.every((site) => (e.kind === "IMPORTS") === (site.import !== undefined)));
 const graph = z
 	.looseObject({
@@ -67,9 +66,12 @@ const graph = z
 		const ids = new Set(g.nodes.map((n) => n.id));
 		return ids.size === g.nodes.length && g.edges.every((e) => ids.has(e.from) && ids.has(e.to));
 	});
-export type Graph = z.infer<typeof graph>;
 
-export function analyse(project: string, diagnostics: Diagnostic[]): Graph | undefined {
+export function analyse(
+	project: string,
+	diagnostics: Diagnostic[],
+	forwardError: (data: Uint8Array) => void,
+): Graph | undefined {
 	// Resolve the package from Daggerwing, never the analysed project's PATH.
 	const require = createRequire(import.meta.url);
 	const manifest = require.resolve("metalmark/package.json");
@@ -77,7 +79,7 @@ export function analyse(project: string, diagnostics: Diagnostic[]): Graph | und
 	const child = spawnSync(executable, ["-graph", "-include-unresolved", "-project", project], {
 		maxBuffer: 256 * 1024 * 1024,
 	});
-	if (child.stderr?.length) process.stderr.write(child.stderr);
+	if (child.stderr?.length) forwardError(child.stderr);
 	if (child.error || child.status !== 0) {
 		diagnostics.push({
 			stage: "analysis",

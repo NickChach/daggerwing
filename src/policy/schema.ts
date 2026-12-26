@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { elementKinds, relationshipKinds } from "../model.ts";
 
 const text = z.string().regex(/[^ \t\r\n]/);
 const id = z.string().regex(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/);
@@ -24,19 +25,7 @@ const dimension = z.strictObject({
 	requiredFor: z.strictObject({ component: choice(id).optional(), exclude }).optional(),
 });
 const entry = z.strictObject({ component: id, entryPoints: list(path), description });
-export const declarations = [
-	"function",
-	"class",
-	"interface",
-	"type-alias",
-	"enum",
-	"enum-member",
-	"variable",
-	"method",
-	"property",
-] as const;
-export const elements = z.enum(["file", "package", ...declarations, "ipc-handler", "ipc-channel", "ipc-bridge"]);
-export type Kind = z.infer<typeof elements>;
+const elements = z.enum(elementKinds);
 const selector = z.union([
 	z.strictObject({ all: z.literal(true) }),
 	nonempty(
@@ -50,19 +39,7 @@ const selector = z.union([
 		}),
 	),
 ]);
-export const defaults = [
-	"IMPORTS",
-	"CALLS",
-	"TYPE_DEPENDS_ON",
-	"EXTENDS",
-	"IMPLEMENTS",
-	"READS",
-	"WRITES",
-	"REFERENCES",
-	"RENDERS",
-] as const;
-export const relationship = z.enum([...defaults, "IPC", "TESTS"]);
-export type Relationship = z.infer<typeof relationship>;
+const relationship = z.enum(relationshipKinds);
 const relationships = list(
 	z.union([
 		relationship,

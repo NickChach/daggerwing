@@ -1,9 +1,13 @@
-import { alternatives, type Selector, type Policy, type Kind } from "./schema.ts";
-import { declaration } from "./semantics.ts";
-import { agreement, type FileRecord } from "./model.ts";
+import { alternatives, declaration, type Selector, type Policy } from "../policy.ts";
+import type { Classification, Diagnostic, FileRecord, Graph, Kind, Ownership } from "../model.ts";
 import { matches, rebase } from "./paths.ts";
-import { compare, type Diagnostic } from "./report.ts";
-import type { Graph } from "./analysis.ts";
+
+export function agreement(binding: Ownership | Classification, ids: string[]): boolean | undefined {
+	if (binding.state === "absent") return false;
+	if (!binding.candidates.length) return undefined;
+	const answers = new Set(binding.candidates.map((c) => ids.includes(c)));
+	return answers.size === 1 ? answers.has(true) : undefined;
+}
 
 type Element = { unverified?: boolean; kind: Kind; name?: string; record?: FileRecord; path?: string };
 function evaluate(s: Selector, e: Element): boolean | undefined {
@@ -22,7 +26,7 @@ function evaluate(s: Selector, e: Element): boolean | undefined {
 	}
 	return tests.includes(false) ? false : tests.includes(undefined) ? undefined : true;
 }
-export function select(p: Policy, g: Graph, files: Map<string, FileRecord>, diagnostics: Diagnostic[]) {
+export function select(p: Policy, root: string, g: Graph, files: Map<string, FileRecord>, diagnostics: Diagnostic[]) {
 	// Only a guessed path may exist for a relative import. An independent
 	// resolution or inventory entry establishes the element even if another
 	// import of the same path fell back.
@@ -43,7 +47,7 @@ export function select(p: Policy, g: Graph, files: Map<string, FileRecord>, diag
 			unverified: n.kind === "file" && guessed.has(n.id) && !resolved.has(n.id),
 			name: n.name,
 			record,
-			path: record?.file ?? (n.file ? rebase(g.configPath, n.file) : undefined),
+			path: record?.file ?? (n.file ? rebase(root, g.configPath, n.file) : undefined),
 		});
 	}
 	const selections = [];
@@ -74,5 +78,5 @@ export function select(p: Policy, g: Graph, files: Map<string, FileRecord>, diag
 				});
 		}
 	}
-	return selections.sort((a, b) => compare(a.constraint, b.constraint) || compare(a.side, b.side));
+	return selections;
 }

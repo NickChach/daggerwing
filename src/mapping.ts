@@ -1,22 +1,22 @@
-import { alternatives, type Policy } from "./schema.ts";
-import { compare, ordered, type Diagnostic } from "./report.ts";
-import { included, matches, normal, rebase } from "./paths.ts";
-import type { Graph } from "./analysis.ts";
-import { declaration } from "./semantics.ts";
-import { select } from "./selectors.ts";
+import { isAbsolute } from "node:path";
+import { alternatives, declaration, type Policy } from "./policy.ts";
+import type { Classification, Diagnostic, FileRecord, Graph, MappingResult } from "./model.ts";
+import { included, matches, normal, rebase } from "./mapping/paths.ts";
+import { agreement, select } from "./mapping/selectors.ts";
 
-import { agreement, type FileRecord, type Classification } from "./model.ts";
+export { normal };
+
 function scopeOf(file: string, scope: Policy["scope"]): FileRecord["scope"] {
 	if (file === ".." || file.startsWith("../")) return "outside-root";
 	if (matches(file, scope?.exclude)) return "excluded";
 	if (scope?.include && !matches(file, scope.include)) return "not-included";
 	return "governed";
 }
-function inventory(p: Policy, g: Graph, issues: Diagnostic[]) {
+function inventory(p: Policy, root: string, g: Graph, issues: Diagnostic[]) {
 	const bySource = new Map<string, FileRecord>();
 	const counts = new Map<string, number>();
 	for (const id of new Set(g.sourceFiles)) {
-		const file = rebase(g.configPath, id);
+		const file = rebase(root, g.configPath, id);
 		counts.set(file, (counts.get(file) ?? 0) + 1);
 		bySource.set(id, {
 			file,
@@ -27,11 +27,10 @@ function inventory(p: Policy, g: Graph, issues: Diagnostic[]) {
 		});
 	}
 	for (const n of g.nodes) if (n.file && declaration(n.kind)) bySource.get(n.file)?.declarations.push(n.id);
-	const components = ordered(p.components);
+	const components = Object.entries(p.components);
 	const collisions = new Set<string>();
 	for (const [id, f] of bySource) {
 		const { file } = f;
-		f.declarations.sort(compare);
 		if (counts.get(file)! > 1) {
 			f.sourceId = id;
 			if (!collisions.has(file))
@@ -73,9 +72,9 @@ function inventory(p: Policy, g: Graph, issues: Diagnostic[]) {
 }
 
 function classify(p: Policy, files: FileRecord[], issues: Diagnostic[]) {
-	return ordered(p.classifications).map(([id, d]) => {
+	return Object.entries(p.classifications ?? {}).map(([id, d]) => {
 		const counts = { id, assigned: 0, absent: 0, missing: 0, ambiguous: 0, undetermined: 0 };
-		const values = ordered(d.values);
+		const values = Object.entries(d.values);
 		for (const { file, ownership, classifications } of files) {
 			if (!ownership) continue;
 			const candidates = values.filter(([, v]) => included(file, v)).map(([key]) => key);
@@ -121,7 +120,7 @@ function classify(p: Policy, files: FileRecord[], issues: Diagnostic[]) {
 type InventoryGaps = { unbounded: boolean; missing: Set<string> };
 function interfaces(p: Policy, files: FileRecord[], gaps: InventoryGaps, issues: Diagnostic[]) {
 	const paths = new Map(files.map((f) => [f.file, f]));
-	return ordered(p.interfaces).map(([id, api]) => {
+	return Object.entries(p.interfaces ?? {}).map(([id, api]) => {
 		const { component } = api;
 		const implemented = files.some(
 			(f) => f.ownership?.state === "assigned" && f.ownership.candidates.includes(component),
@@ -137,7 +136,7 @@ function interfaces(p: Policy, files: FileRecord[], gaps: InventoryGaps, issues:
 		api.entryPoints.forEach((s, i) => {
 			if (!entries.has(normal(s))) entries.set(normal(s), i);
 		});
-		const entryPoints = [...entries.keys()].sort(compare).map((file) => {
+		const entryPoints = [...entries.keys()].map((file) => {
 			const record = paths.get(file);
 			const owner = record?.ownership;
 			const state = record
@@ -184,16 +183,23 @@ function interfaces(p: Policy, files: FileRecord[], gaps: InventoryGaps, issues:
 					coverageGap: true,
 					message: "Entry point readiness cannot be determined.",
 				});
-			return { file, state };
+			return { file, state } as const;
 		});
 		return { id, component, entryPoints };
 	});
 }
 const inventoryGaps = new Set(["TS6053", "TS18003", "TS5083", "TS5012", "SOLUTION_CONFIG"]);
-export function inspect(p: Policy, project: string, g: Graph, issues: Diagnostic[]) {
+export function inspect(
+	p: Policy,
+	root: string,
+	project: string,
+	g: Graph,
+	issues: Diagnostic[],
+): MappingResult {
+	if (!isAbsolute(root)) throw new Error("The architectural root must be absolute.");
 	const gaps: InventoryGaps = { unbounded: false, missing: new Set() };
 	for (const origin of g.diagnostics ?? []) {
-		const file = origin.file ? rebase(g.configPath, origin.file) : undefined;
+		const file = origin.file ? rebase(root, g.configPath, origin.file) : undefined;
 		let gap = inventoryGaps.has(origin.code);
 		if (gap) {
 			// A triple-slash reference is relative to the referring source.
@@ -201,7 +207,7 @@ export function inspect(p: Policy, project: string, g: Graph, issues: Diagnostic
 			const target =
 				origin.code === "TS6053" ? /^File '(.+)' not found\.(?:\r?\n|$)/.exec(origin.message)?.[1] : undefined;
 			if (target) {
-				const missing = rebase(file ?? g.configPath, target);
+				const missing = rebase(root, file ?? g.configPath, target);
 				gap = scopeOf(missing, p.scope) === "governed";
 				if (gap) gaps.missing.add(missing);
 			} else gaps.unbounded = true;
@@ -226,10 +232,8 @@ export function inspect(p: Policy, project: string, g: Graph, issues: Diagnostic
 			message: "Source inventory may be incomplete.",
 			coverageGap: true,
 		});
-	const bySource = inventory(p, g, issues);
-	const files = [...bySource.values()].sort(
-		(a, b) => compare(a.file, b.file) || compare(a.sourceId ?? "", b.sourceId ?? ""),
-	);
+	const bySource = inventory(p, root, g, issues);
+	const files = [...bySource.values()];
 	const summary = {
 		sourceFiles: files.length,
 		governedFiles: 0,
@@ -238,7 +242,7 @@ export function inspect(p: Policy, project: string, g: Graph, issues: Diagnostic
 		ambiguousFiles: 0,
 		collisionFiles: 0,
 	};
-	const members = new Map(ordered(p.components).map(([id]) => [id, [] as string[]]));
+	const members = new Map(Object.entries(p.components).map(([id]) => [id, [] as string[]]));
 	for (const f of files) {
 		if (!f.ownership) continue;
 		summary.governedFiles++;
@@ -253,7 +257,7 @@ export function inspect(p: Policy, project: string, g: Graph, issues: Diagnostic
 			coverageGap: true,
 			message: "No source files are governed.",
 		});
-	const components = [...members].map(([id, files]) => {
+	for (const [id, files] of members) {
 		if (!files.length)
 			issues.push({
 				stage: "binding",
@@ -262,16 +266,15 @@ export function inspect(p: Policy, project: string, g: Graph, issues: Diagnostic
 				message: "No files assigned to " + id + ".",
 				path: "/components/" + id,
 			});
-		return { id, files };
-	});
+	}
 	const classifications = classify(p, files, issues);
 	return {
 		project,
 		summary,
 		files,
-		components,
+		members,
 		classifications,
 		interfaces: interfaces(p, files, gaps, issues),
-		selections: select(p, g, bySource, issues),
+		selections: select(p, root, g, bySource, issues),
 	};
 }

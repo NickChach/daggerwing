@@ -1,14 +1,17 @@
-import {
-	alternatives,
-	defaults,
-	declarations,
-	type Relationship,
-	type Kind,
-	type Selector,
-	type Policy,
-	type Constraint,
-} from "./schema.ts";
-import { ordered, type Diagnostic } from "./report.ts";
+import { alternatives, type Selector, type Policy, type Constraint } from "./schema.ts";
+import { declarations, ordered, type Diagnostic, type Kind, type Relationship } from "../model.ts";
+
+const defaultRelationships = [
+	"IMPORTS",
+	"CALLS",
+	"TYPE_DEPENDS_ON",
+	"EXTENDS",
+	"IMPLEMENTS",
+	"READS",
+	"WRITES",
+	"REFERENCES",
+	"RENDERS",
+] as const satisfies readonly Relationship[];
 
 const declared = new Set<Kind>(declarations);
 export function declaration(kind: Kind) {
@@ -64,7 +67,7 @@ function checkPairs(
 		const scope = c.scope ?? "all";
 		const owned = scope === "internal" || scope === "cross-component";
 		const ownersMatch = !owned || compatibleOwners(c.from, c.to, scope);
-		const kinds = new Set((c.relationships ?? defaults).map((r) => (typeof r === "string" ? r : r.kind)));
+		const kinds = new Set((c.relationships ?? defaultRelationships).map((r) => (typeof r === "string" ? r : r.kind)));
 		for (const kind of kinds) {
 			const candidates = endpoints[kind]
 				.filter(([sources]) => sources.some((k) => possible(c.from, k)))

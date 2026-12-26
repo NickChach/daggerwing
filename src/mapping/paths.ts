@@ -2,8 +2,8 @@ import { dirname, relative, resolve } from "node:path";
 export function normal(path: string) {
 	return path.replace(/^\.\//, "");
 }
-export function rebase(config: string, source: string) {
-	return relative(process.cwd(), resolve(dirname(config), source.replaceAll("\\", "/")));
+export function rebase(root: string, config: string, source: string) {
+	return relative(root, resolve(root, dirname(config), source.replaceAll("\\", "/")));
 }
 // Match a sequence of tokens. A star consumes zero or more items at its own
 // level: code points for * and whole path segments for **.

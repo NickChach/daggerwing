@@ -643,7 +643,7 @@ check(13, "single report, no inventory before binding", (l) => {
 check(14, "generated local schema and Zod round trip", async (lab, build) => {
 	const schema = read(join(build, "dist/daggerwing.schema.json"));
 	assert.equal(schema.$schema, "https://json-schema.org/draft/2020-12/schema");
-	const { policySchema } = await import(pathToFileURL(join(build, "dist/schema.js")).href);
+	const { policySchema } = await import(pathToFileURL(join(build, "dist/policy.js")).href);
 	const editor = z.fromJSONSchema(schema);
 	const differences = [];
 	for (const { label, policy, valid } of examples) {

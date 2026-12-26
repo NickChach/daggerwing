@@ -1,10 +1,10 @@
 import { expect, test } from "vitest";
-import { parseDocument, structure } from "../src/document.ts";
-import { matches } from "../src/paths.ts";
-import { compare, type Diagnostic } from "../src/report.ts";
-import { semantics } from "../src/semantics.ts";
-import { policySchema } from "../src/schema.ts";
-import { agreement } from "../src/model.ts";
+import { parseDocument, structure } from "../src/policy/document.ts";
+import { matches } from "../src/mapping/paths.ts";
+import { compare, type Diagnostic } from "../src/model.ts";
+import { semantics } from "../src/policy/semantics.ts";
+import { policySchema } from "../src/policy/schema.ts";
+import { agreement } from "../src/mapping/selectors.ts";
 
 const base = { version: 1, components: { app: { include: ["src/**"] } }, constraints: [] };
 
@@ -122,4 +122,22 @@ test("choice errors preserve the invalid item index in selectors and relationshi
 		"/constraints/0/from/kind/1",
 		"/constraints/0/relationships/0/importKind/1",
 	]);
+});
+
+test("Policy defaults exclude IPC and TESTS while both remain valid evidence and explicit selections", async () => {
+	const model = await import("../src/model.ts");
+	expect(model).not.toHaveProperty("defaults");
+	expect(model.relationshipKinds).toContain("IPC");
+	expect(model.relationshipKinds).toContain("TESTS");
+
+	const rule = { id: "targets", type: "allow-only", scope: "all", from: { all: true }, to: { package: "zod" } };
+	function warnings(relationships?: string[]) {
+		const issues: Diagnostic[] = [];
+		semantics(policySchema.parse({ ...base, constraints: [{ ...rule, relationships }] }), issues);
+		return issues.map((issue) => issue.message.split(" ")[0]);
+	}
+	expect(warnings()).toEqual([
+		"CALLS", "TYPE_DEPENDS_ON", "EXTENDS", "IMPLEMENTS", "READS", "WRITES", "REFERENCES", "RENDERS",
+	]);
+	expect(warnings(["IMPORTS", "IPC", "TESTS"])).toEqual(["IPC", "TESTS"]);
 });

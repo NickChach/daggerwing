@@ -1,6 +1,10 @@
 import type { z } from "zod";
 import { policySchema } from "./schema.ts";
-import { pointer, type Diagnostic } from "./report.ts";
+import type { Diagnostic } from "../model.ts";
+
+function pointer(keys: PropertyKey[]) {
+	return keys.map((k) => "/" + String(k).replaceAll("~", "~0").replaceAll("/", "~1")).join("");
+}
 
 // Inspect tokens before object construction discards repeated keys. JSON.parse
 // remains the grammar authority, including for escapes in individual strings.
