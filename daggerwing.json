@@ -1,0 +1,130 @@
+{
+	"$schema": "./dist/daggerwing.schema.json",
+	"version": 1,
+	"name": "Daggerwing",
+	"description": "The CLI supplies project analysis to the application. Validation needs only the policy document. Inspection maps the validated policy onto Metalmark evidence in memory.",
+	"project": "./tsconfig.json",
+	"scope": {
+		"include": ["src/**"],
+		"unassigned": "error"
+	},
+	"components": {
+		"cli": {
+			"description": "Parse arguments, read inputs, wire the analyser into the application, render reports and set exit codes.",
+			"include": ["src/cli.ts", "src/cli/**", "src/node.d.ts"]
+		},
+		"application": {
+			"description": "Coordinate validation and inspection. Request analysis only after validation succeeds and assemble results with diagnostics and coverage.",
+			"include": ["src/application.ts", "src/application/**"]
+		},
+		"policy": {
+			"description": "Check document integrity, define the Zod grammar and editor schema, and validate references and constraint semantics without loading a project.",
+			"include": ["src/policy.ts", "src/policy/**"]
+		},
+		"metalmark": {
+			"description": "Run the installed Metalmark CLI, validate the JSON fields Daggerwing consumes and preserve analysis diagnostics.",
+			"include": ["src/metalmark.ts", "src/metalmark/**"]
+		},
+		"mapping": {
+			"description": "Resolve scope, ownership, classifications, entry points and selectors against supplied evidence. Preserve uncertainty when coverage is incomplete.",
+			"include": ["src/mapping.ts", "src/mapping/**"]
+		},
+		"model": {
+			"description": "Define the shared in-memory vocabulary for evidence, architectural elements, mapping results and diagnostics.",
+			"include": ["src/model.ts", "src/model/**"]
+		}
+	},
+	"interfaces": {
+		"commands": { "component": "application", "entryPoints": ["src/application.ts"] },
+		"specification": { "component": "policy", "entryPoints": ["src/policy.ts"] },
+		"analysis": { "component": "metalmark", "entryPoints": ["src/metalmark.ts"] },
+		"bindings": { "component": "mapping", "entryPoints": ["src/mapping.ts"] },
+		"vocabulary": { "component": "model", "entryPoints": ["src/model.ts"] }
+	},
+	"constraints": [
+		{
+			"id": "cli-composition",
+			"type": "allow-only",
+			"scope": "cross-component",
+			"from": { "component": "cli" },
+			"to": { "component": ["application", "metalmark", "model"] },
+			"rationale": "All commands use the same application workflow regardless of output format."
+		},
+		{
+			"id": "application-dependencies",
+			"type": "allow-only",
+			"scope": "cross-component",
+			"from": { "component": "application" },
+			"to": { "component": ["policy", "mapping", "model"] },
+			"rationale": "The caller supplies the analysis function so workflows can run against recorded evidence."
+		},
+		{
+			"id": "mapping-inputs",
+			"type": "allow-only",
+			"scope": "cross-component",
+			"from": { "component": "mapping" },
+			"to": { "component": ["policy", "model"] }
+		},
+		{
+			"id": "independent-inputs",
+			"type": "allow-only",
+			"scope": "cross-component",
+			"from": { "component": ["policy", "metalmark"] },
+			"to": { "component": "model" },
+			"rationale": "The policy language and Metalmark report format evolve independently."
+		},
+		{
+			"id": "independent-model",
+			"type": "forbid",
+			"scope": "cross-component",
+			"from": { "component": "model" },
+			"to": { "all": true }
+		},
+		{
+			"id": "in-memory-processing",
+			"type": "forbid",
+			"scope": "external",
+			"from": { "component": ["application", "model"] },
+			"to": { "all": true },
+			"relationships": ["IMPORTS"]
+		},
+		{
+			"id": "policy-grammar",
+			"type": "allow-only",
+			"scope": "external",
+			"from": { "component": "policy" },
+			"to": { "package": "zod" },
+			"relationships": ["IMPORTS"]
+		},
+		{
+			"id": "mapping-paths",
+			"type": "allow-only",
+			"scope": "external",
+			"from": { "component": "mapping" },
+			"to": { "package": "node:path" },
+			"relationships": ["IMPORTS"]
+		},
+		{
+			"id": "metalmark-subprocess",
+			"type": "allow-only",
+			"scope": "external",
+			"from": { "component": "metalmark" },
+			"to": { "package": ["node:child_process", "node:module", "node:path", "zod"] },
+			"relationships": ["IMPORTS"],
+			"rationale": "Use Metalmark's CLI JSON without importing its internals or loading a second TypeScript compiler."
+		},
+		{
+			"id": "cli-io",
+			"type": "allow-only",
+			"scope": "external",
+			"from": { "component": "cli" },
+			"to": { "package": ["node:fs", "node:path", "node:process", "node:util"] },
+			"relationships": ["IMPORTS"]
+		},
+		{ "id": "command-entry", "type": "access-through", "from": { "all": true }, "interface": "commands" },
+		{ "id": "policy-entry", "type": "access-through", "from": { "all": true }, "interface": "specification" },
+		{ "id": "analysis-entry", "type": "access-through", "from": { "all": true }, "interface": "analysis" },
+		{ "id": "mapping-entry", "type": "access-through", "from": { "all": true }, "interface": "bindings" },
+		{ "id": "model-entry", "type": "access-through", "from": { "all": true }, "interface": "vocabulary" }
+	]
+}
