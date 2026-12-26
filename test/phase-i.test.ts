@@ -52,6 +52,13 @@ test.each([
 	["EXTENDS", "interface", "interface", true],
 	["REFERENCES", "function", "enum", false],
 	["READS", "method", "enum-member", true],
+	["IPC", "function", "function", false],
+	["IPC", "function", "ipc-handler", true],
+	["IPC", "ipc-handler", "function", true],
+	["RENDERS", "function", "method", false],
+	["RENDERS", "function", "variable", true],
+	["WRITES", "interface", "variable", false],
+	["WRITES", "function", "variable", true],
 ])("%s from %s to %s", (relationship, source, target, valid) => {
 	const constraints = [
 		{ id: "r", type: "forbid", from: { kind: source }, to: { kind: target }, relationships: [relationship] },
@@ -59,4 +66,60 @@ test.each([
 	const issues: Diagnostic[] = [];
 	semantics(policySchema.parse({ ...base, constraints }), issues);
 	expect(issues.map((d) => d.code)).toEqual(valid ? [] : ["IMPOSSIBLE_ENDPOINTS"]);
+});
+
+test("mixed allowlists warn when IPC can enter scope but cannot reach the allowed function", () => {
+	const constraints = [
+		{
+			id: "r",
+			type: "allow-only",
+			scope: "all",
+			from: { kind: "function" },
+			to: { kind: "function" },
+			relationships: ["IPC", "CALLS"],
+		},
+	];
+	const issues: Diagnostic[] = [];
+	semantics(policySchema.parse({ ...base, constraints }), issues);
+	expect(issues).toMatchObject([
+		{ code: "UNREACHABLE_RELATIONSHIP_TARGET", severity: "warning", message: expect.stringContaining("IPC") },
+	]);
+});
+
+test("cross-component rules require two declared owners even with unrestricted selectors", () => {
+	const constraints = [
+		{
+			id: "r",
+			type: "forbid",
+			scope: "cross-component",
+			from: { all: true },
+			to: { all: true },
+			relationships: ["IMPORTS"],
+		},
+	];
+	const issues: Diagnostic[] = [];
+	semantics(policySchema.parse({ ...base, constraints }), issues);
+	expect(issues).toMatchObject([{ code: "IMPOSSIBLE_ENDPOINTS", severity: "error", constraint: "r" }]);
+	const components = { ...base.components, future: { include: ["future/**"] } };
+	const valid: Diagnostic[] = [];
+	semantics(policySchema.parse({ ...base, components, constraints }), valid);
+	expect(valid).toEqual([]);
+});
+
+test("choice errors preserve the invalid item index in selectors and relationship filters", () => {
+	const constraints = [
+		{
+			id: "r",
+			type: "forbid",
+			from: { kind: ["file", "invalid"] },
+			to: { all: true },
+			relationships: [{ kind: "IMPORTS", importKind: ["runtime", "bad"] }],
+		},
+	];
+	const issues: Diagnostic[] = [];
+	structure({ ...base, constraints }, issues);
+	expect(issues.map((d) => d.path)).toEqual([
+		"/constraints/0/from/kind/1",
+		"/constraints/0/relationships/0/importKind/1",
+	]);
 });

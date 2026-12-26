@@ -108,14 +108,19 @@ function checkKeys(raw: unknown, diagnostics: Diagnostic[]) {
 function details(issue: z.core.$ZodIssue, raw: unknown): z.core.$ZodIssue[] {
 	if (issue.code !== "invalid_union") return [issue];
 	const value = issue.path.reduce<unknown>((v, key) => (v as Record<PropertyKey, unknown>)?.[key], raw);
-	if (!value || typeof value !== "object" || Array.isArray(value)) return [issue];
+	if (!value || typeof value !== "object") return [issue];
 	const field = issue.path.at(-1);
 	let branch: number;
+	if (Array.isArray(value)) {
+		// Only the list branch of Choice can report errors at an item index.
+		const items = issue.errors.find((errors) => errors.some((e) => typeof e.path[0] === "number"));
+		return items?.map((e) => ({ ...e, path: [...issue.path, ...e.path] })) ?? [issue];
+	}
 	if (field === "from" || field === "to") branch = "all" in value ? 0 : 1;
 	else if (issue.path.at(-2) === "relationships") branch = "kind" in value && value.kind === "IMPORTS" ? 2 : 1;
 	else return [issue];
 	const nested = issue.errors[branch];
-	return nested?.length ? nested.map((e) => ({ ...e, path: [...issue.path, ...e.path] })) : [issue];
+	return nested?.length ? nested.flatMap((e) => details({ ...e, path: [...issue.path, ...e.path] }, raw)) : [issue];
 }
 export function structure(raw: unknown, diagnostics: Diagnostic[]) {
 	checkKeys(raw, diagnostics);

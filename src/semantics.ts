@@ -16,22 +16,28 @@ export function declaration(kind: Kind) {
 }
 const local: Kind[] = ["file", ...declarations, "ipc-handler"];
 const callable: Kind[] = ["function", "method", "class", "variable", "property"];
-// Retain combinations that require type information to decide.
-const endpoints: Record<Relationship, [Kind[], Kind[]]> = {
-	IMPORTS: [["file"], ["file", "package"]],
-	CALLS: [local.filter((kind) => kind !== "interface" && kind !== "type-alias"), callable],
-	TESTS: [["file"], callable],
-	IMPLEMENTS: [["class"], ["class", "interface", "type-alias"]],
+const runtime = local.filter((kind) => kind !== "interface" && kind !== "type-alias");
+// Each row describes direct edges. Combining rows would allow, for example,
+// a function to reach an IPC callback without going through a handler.
+type EndpointGroup = [sources: Kind[], targets: Kind[]];
+const endpoints: Record<Relationship, EndpointGroup[]> = {
+	IMPORTS: [[["file"], ["file", "package"]]],
+	CALLS: [[runtime, callable]],
+	TESTS: [[["file"], callable]],
+	IMPLEMENTS: [[["class"], ["class", "interface", "type-alias"]]],
 	EXTENDS: [
-		["class", "interface"],
-		["class", "interface", "type-alias"],
+		[["class"], ["class"]],
+		[["interface"], ["class", "interface", "type-alias"]],
 	],
-	TYPE_DEPENDS_ON: [local, [...declarations]],
-	REFERENCES: [local, ["function", "method"]],
-	READS: [local, ["variable", "property", "class", "enum", "enum-member"]],
-	WRITES: [local, ["variable", "property"]],
-	RENDERS: [local, callable],
-	IPC: [local, ["ipc-channel", "ipc-bridge", "ipc-handler", ...callable]],
+	TYPE_DEPENDS_ON: [[local, [...declarations]]],
+	REFERENCES: [[runtime, ["function", "method"]]],
+	READS: [[runtime, ["variable", "property", "class", "enum", "enum-member"]]],
+	WRITES: [[runtime, ["variable", "property"]]],
+	RENDERS: [[["file", "function", "class", "variable", "ipc-handler"], ["function", "class", "variable"]]],
+	IPC: [
+		[runtime, ["ipc-channel", "ipc-bridge", "ipc-handler"]],
+		[["ipc-handler"], callable],
+	],
 };
 function possible(selector: Selector, k: Kind) {
 	if ("all" in selector) return true;
@@ -44,28 +50,28 @@ function compatibleOwners(from: Selector, to: Selector, scope: string) {
 	const targets = alternatives(to.component);
 	return alternatives(from.component).some((a) => targets.some((b) => (scope === "internal" ? a === b : a !== b)));
 }
-function checkPairs(c: Exclude<Constraint, { type: "acyclic" }>, path: string, diagnostics: Diagnostic[]) {
+function checkPairs(
+	c: Exclude<Constraint, { type: "acyclic" }>,
+	path: string,
+	diagnostics: Diagnostic[],
+	componentCount: number,
+) {
 	const base = { stage: "semantics", path, constraint: c.id } as const;
 	let reachable = false;
 	const warnings: Relationship[] = [];
 	if (c.type === "access-through") reachable = possible(c.from, "file");
-	else {
+	else if (c.scope !== "cross-component" || componentCount > 1) {
+		const scope = c.scope ?? "all";
+		const owned = scope === "internal" || scope === "cross-component";
+		const ownersMatch = !owned || compatibleOwners(c.from, c.to, scope);
 		const kinds = new Set((c.relationships ?? defaults).map((r) => (typeof r === "string" ? r : r.kind)));
 		for (const kind of kinds) {
-			const [sources, targets] = endpoints[kind];
-			if (!sources.some((k) => possible(c.from, k))) continue;
-			const owned = c.scope === "internal" || c.scope === "cross-component";
-			const candidates = targets.filter((k) =>
-				c.scope === "external" ? k === "package" : !owned || local.includes(k),
-			);
+			const candidates = endpoints[kind]
+				.filter(([sources]) => sources.some((k) => possible(c.from, k)))
+				.flatMap(([, targets]) => targets)
+				.filter((k) => (scope === "external" ? k === "package" : !owned || local.includes(k)));
 			if (!candidates.length) continue;
-			// Only interfaces can extend an interface or a type alias.
-			const sourceIsClassOnly = kind === "EXTENDS" && !possible(c.from, "interface");
-			if (
-				candidates.some((k) => (!sourceIsClassOnly || k === "class") && possible(c.to, k)) &&
-				(!owned || compatibleOwners(c.from, c.to, c.scope!))
-			)
-				reachable = true;
+			if (ownersMatch && candidates.some((k) => possible(c.to, k))) reachable = true;
 			else if (c.type === "allow-only") warnings.push(kind);
 		}
 	}
@@ -104,6 +110,7 @@ export function semantics(p: Policy, diagnostics: Diagnostic[]) {
 		reference(p.components, d.requiredFor?.component, "/classifications/" + id + "/requiredFor/component");
 	for (const [id, api] of ordered(p.interfaces))
 		reference(p.components, api.component, "/interfaces/" + id + "/component");
+	const componentCount = Object.keys(p.components).length;
 	const seen = new Set<string>();
 	p.constraints.forEach((c, i) => {
 		const path = "/constraints/" + i;
@@ -135,6 +142,6 @@ export function semantics(p: Policy, diagnostics: Diagnostic[]) {
 				else reference(p.classifications![key].values, values, location, c.id);
 			}
 		}
-		checkPairs(c, path, diagnostics);
+		checkPairs(c, path, diagnostics, componentCount);
 	});
 }
