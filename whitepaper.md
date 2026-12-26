@@ -15,8 +15,8 @@ The central claim to test is that comparing **the meaning of dependencies across
 of modified files or import paths alone would miss. The design also sets a limit on the conclusions a tool may draw when it cannot resolve a
 dependency.
 
-This paper describes a proposed first release. Metalmark capabilities discussed here were examined in version 0.6.1. Daggerwing syntax,
-commands and reports are design examples. No Daggerwing implementation or performance results are claimed.
+This paper describes a proposed first release. Metalmark capabilities discussed here were examined in version 0.6.1. Sections 5 and 6
+specify the proposed language. Commands and reports illustrate the design.
 
 ## 1. The architectural decision hidden in a change
 
@@ -138,21 +138,32 @@ TypeScript project or Git snapshot                 daggerwing.json
                       Findings, evidence and coverage
 ```
 
-Metalmark is a mandatory production dependency. Daggerwing invokes the installed executable as a subprocess and reads its JSON output. It
-does not import Metalmark internals, require a library API or create a second TypeScript compiler project. Policy-only questions can be
-answered without starting a compiler process.
+Metalmark is a mandatory direct production dependency. Each Daggerwing release uses the latest Metalmark release available at release time.
+Metalmark's CLI output is authoritative. May that output changes, Daggerwing updates its consumer and release tests alongside it. The
+version cited in this paper identifies the evidence examined during design.
 
-The proposed implementation uses TypeScript, Node.js, ECMAScript modules and npm. Zod validates the specification and the portions of
-Metalmark reports Daggerwing consumes. The specification schemas also provide the basis for a local JSON Schema for editors.
-Cross-references and ownership require separate semantic checks.
+Daggerwing invokes its own npm-installed Metalmark executable as a subprocess and reads its JSON output. It does not import Metalmark
+internals, require a library API or create a second TypeScript compiler project. Policy-only questions can be answered without starting a
+compiler process.
+
+The proposed implementation uses TypeScript, Node.js, ECMAScript modules and npm. The document reader checks raw JSON integrity before
+parsing can discard duplicate keys. Zod defines the structural grammar of the policy and supplies inferred TypeScript types where
+appropriate. Generate the local editor schema from those definitions, targeting JSON Schema Draft 2020-12. Verify the generated dialect and
+run the same structural fixtures through both validators. For constructs the editor schema cannot express, document the difference and
+retain the runtime check. The editor cannot certify document encoding, duplicate keys, cross-references, endpoint compatibility or project
+bindings.
+
+Daggerwing validates the parts of Metalmark's output it consumes and preserves analysis diagnostics. Subprocess and malformed-output
+failures are operational errors. Daggerwing's language version and its CLI report version are independent of the dependency release.
 
 The core operates on in-memory values. After installation, routine evaluation should require no network access, database, background service
 or LLM. Live project analysis inherits the supported platform and runtime requirements of the installed Metalmark release.
 
 ## 4. The architectural model
 
-An **element** is an identifiable file, declaration or package in the analysis. A **relationship** connects a source element to a target and
-records how the analyser established that connection. A single relationship can have multiple source occurrences.
+An **element** is a file, declaration, package or synthetic node such as an IPC channel or bridge in the analysis. A **relationship**
+connects a source element to a target and records how the analyser established that connection. A single relationship can have multiple
+source occurrences.
 
 A **component** owns a set of implementation elements. Every fully mapped governed file has exactly one owner. Its declarations inherit that
 owner. Importing, aliasing or re-exporting a declaration never transfers ownership.
@@ -171,15 +182,185 @@ The initial unit of analysis is one selected TypeScript project. Daggerwing begi
 containing only `export {};` can need an owner even when it contributes no declaration or dependency node.
 
 Paths are rebased from the TypeScript configuration directory to the directory containing `daggerwing.json`. Matching uses case-sensitive,
-slash-separated relative paths. A single `*` stays within a segment, `?` matches one character within a segment and a complete `**` segment
-matches zero or more segments. Hidden names participate. Patterns match complete paths. Exclusion wins over inclusion regardless of
+slash-separated relative paths. A single `*` stays within a segment, `?` matches one Unicode code point within a segment and a complete `**`
+segment matches zero or more segments. Hidden names participate. Patterns match complete paths. Exclusion wins over inclusion regardless of
 ordering.
 
 Scope selects governed files from that inventory. Two matching owners constitute an error. An unassigned file produces a warning by default
-and can fail strict mapping. Ignoring the warning does not turn an unknown owner into a known one. Files outside scope remain observable as
-dependency targets. Files absent from the compiler project require a separate inventory if repository-wide coverage is claimed.
+and fails binding when `unassigned` is `error`. Ignoring the warning does not turn an unknown owner into a known one. Files outside scope
+remain observable as dependency targets. Files absent from the compiler project require a separate inventory if repository-wide coverage is
+claimed.
 
-## 5. A proposed specification
+## 5. Architectural specification language, version 1
+
+Sections 5 and 6 define the proposed version 1 language. **Must** marks a conformance requirement and **may** marks an option. Examples
+illustrate the rules. Where a field is optional, omission has the meaning given here. Section 5 defines the document and its binding to a
+project. Section 6 defines the predicates, operators and decisions. Sections 7 and 8 explain reporting and comparison.
+
+### 5.1 Document grammar
+
+A `daggerwing.json` file contains one UTF-8 JSON object. Reject malformed UTF-8, comments, trailing commas, duplicate keys at any depth
+(including equivalent decoded spellings such as `"id"` and `"\u0069d"`), and unpaired Unicode surrogates. Object shapes are closed. Any
+property not listed for that shape is an error. Field names, enum values, identifiers and string comparisons are case-sensitive. No field
+accepts `null`. Do not coerce types, interpolate variables, execute expressions or fetch remote documents.
+
+The following notation applies throughout the reference.
+
+| Form              | Accepted JSON value                                                                                                                 |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `Text`            | A string containing at least one character other than JSON whitespace. Preserve the decoded value without trimming or case folding. |
+| `Id`              | A string matching the entire expression `^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$`. Examples include `orders` and `orders-provider-calls`.   |
+| `List<T>`         | An array of one or more values of type T. Repeated alternatives have the same effect as one occurrence.                             |
+| `Choice<T>`       | One T or a `List<T>`. Nested arrays are invalid.                                                                                    |
+| `Map<T>`          | A JSON object keyed by Id, with values of type T. Each map defines a separate namespace.                                            |
+| `Path`, `Pattern` | A literal file path or a path pattern as defined in Section 5.2.                                                                    |
+
+Component, interface, dimension and constraint IDs are unique within their respective namespaces. Value IDs are local to a dimension.
+References resolve against the entire document, so a declaration can follow its use. Object order and the order of alternatives and
+constraints do not affect decisions. Duplicate constraint IDs are errors even when their bodies are identical.
+
+| Root property         | Type                | Presence and meaning                                                                                              |
+| --------------------- | ------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `version`             | Integer             | Required. Exactly `1`. This versions the language independently of the packages and Git history.                  |
+| `$schema`             | Text                | Optional editor hint. Ignored during evaluation, including when it names a remote URL.                            |
+| `name`, `description` | Text each           | Optional documentation. Neither participates in matching.                                                         |
+| `project`             | Path                | Optional. Defaults to `./tsconfig.json`. Selects one Metalmark compiler project.                                  |
+| `scope`               | Scope               | Optional. Defaults to all reported source files within the architectural root. Unassigned files produce warnings. |
+| `components`          | `Map<Component>`    | Required, with at least one entry.                                                                                |
+| `classifications`     | `Map<Dimension>`    | Optional. Defaults to `{}`.                                                                                       |
+| `interfaces`          | `Map<Interface>`    | Optional. Defaults to `{}`.                                                                                       |
+| `constraints`         | Array of Constraint | Required. `[]` permits mapping alone and imposes no relationship restrictions.                                    |
+
+This is a minimal policy for a project that treats every source file below `src` as part of one component.
+
+```json
+{
+	"version": 1,
+	"components": { "app": { "include": ["src/**"] } },
+	"constraints": []
+}
+```
+
+An empty policy can still produce mapping errors. It cannot grant an explicit permission for a proposed dependency.
+
+### 5.2 Paths and patterns
+
+The **architectural root** is the top-level directory of the TypeScript project. Place `daggerwing.json` there and run Daggerwing from that
+same directory. The working directory is the root. For local analysis read only `./daggerwing.json`. Do not search ancestors or descendants,
+infer the root from Git or accept a `-config` override. A missing file is an explicit error. For Git comparisons Section 8.3 selects the
+policy at this same root-relative location in the base snapshot.
+
+The `project` field selects a TypeScript configuration at or below this root. For example, `config/tsconfig.json` selects a nested
+configuration without moving the root. Resolve the default `./tsconfig.json` the same way. All authored file patterns and entry points
+remain root-relative. Put the specification at a common project root if the architecture must govern several source directories.
+
+**Implementation identity** is the opaque ID supplied by Metalmark. **Architectural path** is the matching key for a file and its
+declarations. Preserve both. Resolve reported relative paths against the directory of the reported TypeScript configuration, normalise
+platform separators to `/`, collapse lexical dot segments and rebase against the architectural root for that snapshot. Preserve case. Test
+containment by whole segments. Never look up a historical path in today's filesystem, follow symlinks independently or reconstruct IDs from
+matching keys.
+
+For example, `../src/Order.ts` reported relative to `config/tsconfig.json` maps to `src/Order.ts`. An outside-root result such as
+`../shared/Money.ts` remains a possible target and is excluded from governance **before** pattern matching, even with `**`. The restrictions
+below apply to authored paths. Several declarations sharing a file are normal. Count repeated spellings of the same file identity once. If
+distinct file identities collapse onto one architectural path, retain both IDs, report `PATH_COLLISION` and withhold a unique binding for
+that path. Never silently merge the identities.
+
+A Path is a non-empty relative path with an optional leading `./`, removed before comparison. Reject absolute paths, drive prefixes,
+backslashes, NUL, empty segments, trailing slashes, remaining `.` or `..` segments and wildcards. The same rules apply to Pattern except for
+the wildcard grammar below. A reported file outside the architectural root remains observable as a target but cannot be selected for
+governance by escaping the base with `..`.
+
+| Pattern token              | Semantics                                                                                                        |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `/`                        | Separates path segments. Match the entire relative path, including the filename.                                 |
+| `*`                        | Zero or more Unicode code points within a segment.                                                               |
+| `?`                        | Exactly one Unicode code point within a segment.                                                                 |
+| `**`                       | Zero or more complete segments. Must occupy a whole segment. Reject embedded double stars such as `a**b`.        |
+| Other permitted characters | Literal, including dots, brackets, braces and `!`. There is no negation, expansion or regular-expression syntax. |
+
+A wildcard matches a leading dot. `src/**/Order.ts` matches both `src/Order.ts` and `src/.legacy/Order.ts`. `src/*/Order.ts` matches the
+latter only. `src/orders/**` cannot match `src/orders2/a.ts`. An include list matches if any pattern matches. Any matching exclusion removes
+the file. A later include cannot reinstate it.
+
+### 5.3 Scope and component binding
+
+| Object    | Property      | Type and default                                                                                   |
+| --------- | ------------- | -------------------------------------------------------------------------------------------------- |
+| Scope     | `include`     | Optional `List<Pattern>`. Omission selects all reported source files under the architectural root. |
+| Scope     | `exclude`     | Optional array of Pattern. Defaults to `[]`.                                                       |
+| Scope     | `unassigned`  | Optional `error`, `warning` or `ignore`. Defaults to `warning`.                                    |
+| Component | `include`     | Required `List<Pattern>`.                                                                          |
+| Component | `exclude`     | Optional array of Pattern. Defaults to `[]`.                                                       |
+| Component | `description` | Optional Text.                                                                                     |
+
+Start with `sourceFiles`, including files without graph nodes. Apply scope once. For each remaining file, compute the set of matching
+components using each component's own include and exclude lists. Exactly one match binds the file. More than one is a binding error, even if
+a pattern appears more specific. Zero leaves ownership unknown. `unassigned` controls the mapping diagnostic only. `ignore` suppresses that
+diagnostic without inventing an owner or removing the source from file-based rules.
+
+An empty component is permitted and reported as empty. A project with zero governed files must report that fact explicitly. A declaration
+inherits its file's ownership. Out-of-scope files have no governed owner, even if a component pattern would match. They can still match
+destination file selectors. Packages have a resolved package identity and no file owner.
+
+Record scope and ownership separately. Every reported source has exactly one scope state. Check `outside-root` first, then `excluded` for an
+explicit exclusion, then `not-included` for an inclusion miss, otherwise `governed`. Only governed files have an ownership state. External
+packages and unresolved destinations are separate target categories.
+
+| Ownership    | Candidate owners | Binding consequence                                                               |
+| ------------ | ---------------- | --------------------------------------------------------------------------------- |
+| `assigned`   | One              | Use that owner for the file and its declarations.                                 |
+| `unassigned` | None             | Apply `scope.unassigned`. Retain the file in coverage counts even under `ignore`. |
+| `ambiguous`  | More than one    | Retain every candidate, emit an error and select none.                            |
+
+A path collision prevents binding for the affected path and is reported separately from multiple matching components. A file-only check may
+still use independent evidence. For an ambiguous owner, evaluate an ownership predicate across the candidate owners. If all agree, retain
+their answer. If they disagree, the answer is unknown. Use a single consistent assignment for repeated references to the same file. The
+binding error persists in either case.
+
+### 5.4 Classification dimensions
+
+Each key of `classifications` names a Dimension. Each key of its `values` map names one possible value. For example, `layer` and `runtime`
+may both describe a payment function, while `application` and `infrastructure` compete within the same layer dimension.
+
+| Object    | Property      | Type and default                                                                         |
+| --------- | ------------- | ---------------------------------------------------------------------------------------- |
+| Dimension | `values`      | Required non-empty `Map<Value>`.                                                         |
+| Dimension | `requiredFor` | Optional Coverage object. Omission allows files to have no value for this dimension.     |
+| Value     | `include`     | Required `List<Pattern>`.                                                                |
+| Value     | `exclude`     | Optional array of Pattern. Defaults to `[]`.                                             |
+| Coverage  | `component`   | Optional `Choice<Id>` of declared component owners. Omission selects all governed files. |
+| Coverage  | `exclude`     | Optional array of Pattern. Defaults to `[]`.                                             |
+
+Evaluate each dimension independently for every governed file. Match each value's patterns in the same manner as a component. Two different
+matching values are a binding error. One match assigns the value to the file and its declarations. Zero matches leaves the dimension absent
+unless coverage requires it, in which case binding fails.
+
+`requiredFor` controls only the obligation to have a value. It never limits where a matching value is assigned. An explicit
+`requiredFor: {}` requires a value on every governed file. When `component` is supplied, use the union of those owners, then remove excluded
+paths. If ownership is unknown and a missing value could violate the obligation, report indeterminate coverage. Coverage cannot refer to
+another dimension or depend on the result of a constraint.
+
+Record each dimension as `assigned` (one value), `absent` (optional and unmatched), `missing` (required and unmatched) or `ambiguous`
+(multiple values). Retain every candidate for an ambiguity. Apply the same agreement rule as for ownership. A missing required
+classification is an error and its value is unknown. An absent optional value is a definite non-match. If requiredness itself cannot be
+decided and there is no value, use `undetermined` and record the coverage gap. No classification is inferred from another dimension. Report
+counts for every state even when no individual diagnostic is due.
+
+### 5.5 Interfaces
+
+Each Interface has a required `component` (one declared component Id), required `entryPoints` (`List<Path>`) and optional `description`
+(Text). Each entry point is an exact resolved file path. Directory shorthand and patterns are invalid. Several interfaces may belong to one
+owner and may share paths. The name of an interface is independent of TypeScript's `interface` declaration kind.
+
+Bind each listed path separately. An inventoried entry point must be governed and uniquely owned by the declared component. Exclusion,
+absent ownership, ambiguity or a different owner is an error. When the path is absent from the source inventory, distinguish an empty
+planned component (information) from one with assigned implementation files (error). This describes availability to the selected project. No
+filesystem probe is required. A known inventory gap or disputed ownership that prevents this distinction yields uncertain readiness instead.
+Never authorise an unresolved path. Only a referencing constraint enforces the interface on consumers. Section 9 defines the corresponding
+inspection diagnostics.
+
+### 5.6 Complete Commerce policy
 
 The following example governs the two components in Section 1. It assumes their files are the only governed sources. It deliberately permits
 the Payments entry point to forward operations while restricting the declarations that Orders can invoke.
@@ -259,12 +440,68 @@ The rationale explains the purpose of the call restriction. It has no executable
 Orders to Payments infrastructure. A developer could still remove the audit call inside the application function without violating this
 rule. That change belongs in a behavioural regression test.
 
-## 6. Language semantics
+### 5.7 Runnable fixture inventory
 
-### 6.1 Selectors
+Use the three original source listings in Section 1 verbatim, including their first-line path comments. Complete the fixture with the two
+files below, each exporting one function. These inert stand-ins isolate resolution from network and database work.
 
-A selector identifies a set of elements. Distinct properties combine with logical AND. Multiple values of one property combine with logical
-OR. Independent classification dimensions combine with AND. An element lacking a requested optional classification does not match it.
+```typescript
+// src/payments/infrastructure/provider.ts
+export async function refundWithProvider(_id: string): Promise<void> {}
+```
+
+```typescript
+// src/payments/application/audit.ts
+export async function recordRefund(_id: string): Promise<void> {}
+```
+
+Place the Section 5.6 policy and the following `tsconfig.json` at the project root.
+
+```json
+{
+	"compilerOptions": {
+		"target": "ES2022",
+		"module": "ESNext",
+		"moduleResolution": "Bundler",
+		"strict": true,
+		"types": [],
+		"noEmit": true
+	},
+	"include": ["src/**/*.ts"]
+}
+```
+
+Expect five governed and assigned source files. Orders owns `CancelOrder.ts`. Payments owns the other four. The application layer contains
+`refund.ts` and `audit.ts`, infrastructure contains `provider.ts`, and both `index.ts` and `CancelOrder.ts` lack an optional layer. The sole
+entry point is bound. Redirecting the export as in Section 1 preserves these mappings. A listed package such as `node:crypto` need not be
+imported for the policy to be valid.
+
+## 6. Selectors, constraints and evaluation
+
+### 6.1 Element selectors
+
+A Selector is either exactly `{"all": true}` or a non-empty object containing the fields below. The universal selector matches every
+candidate in its current position. It cannot broaden a constraint's scope. `all: false` and an empty selector are invalid.
+
+| Property         | Type                        | Match                                                                                                              |
+| ---------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `component`      | `Choice<Id>`                | The file's owner is one of the declared components.                                                                |
+| `classification` | Non-empty `Map<Choice<Id>>` | For every named dimension the file has one of the listed values. Resolve each value in its own dimension.          |
+| `file`           | `Choice<Pattern>`           | The file itself or the containing file of the element matches a listed pattern.                                    |
+| `kind`           | `Choice<ElementKind>`       | The exact implementation element kind matches.                                                                     |
+| `name`           | `Choice<Text>`              | The exact name reported for a declaration matches, including any member qualification. No glob or alias expansion. |
+| `package`        | `Choice<Text>`              | The resolved package node's name matches exactly. Valid only as a destination selector.                            |
+
+`ElementKind` is one of `file`, `package`, `function`, `class`, `interface`, `type-alias`, `enum`, `enum-member`, `variable`, `method`,
+`property`, `ipc-handler`, `ipc-channel` or `ipc-bridge`. The nine kinds from `function` through `property` are declarations. A file-backed
+IPC handler inherits the file's mapping. Synthetic channels and bridges have no owning file. Version 1 evaluates outgoing occurrences from
+governed file-backed sources only. A synthetic target can match `kind` or `all` under scope `all`. No ownership or extra call path is
+inferred through a channel.
+
+Combine fields with AND, alternatives within a field with OR and classification dimensions with AND. An absent optional classification is a
+definite non-match. Unknown ownership on a governed file is an unknown comparison. A field inapplicable to a known kind is false. For
+example, a package never matches a file pattern. Resolve package subpaths using the provider's reported package name, so `next/font/google`
+can match `next`. There is no prefix matching on the authored specifier.
 
 ```json
 {
@@ -274,26 +511,37 @@ OR. Independent classification dimensions combine with AND. An element lacking a
 }
 ```
 
-This selects application-layer classes and functions owned by either Orders or Payments. A `file` pattern matches a file and declarations in
-that file. A `name` matches an exact declaration name. A `package` matches the resolved package identity, which can group several authored
-subpaths. The explicit universal selector `{"all": true}` matches the current universe and must appear alone.
+Under Section 5.6, the application function in Payments matches. The provider function fails the layer test. The Orders caller has no layer
+value and therefore fails it too. The selector does not cause a file-level import to be attributed to each function in that file.
 
-An empty selector, an empty operand list and an unknown component or classification value are invalid. A valid source selector with no
-current matches yields a visible _not applicable_ result. This supports describing a future component without reporting that its
-unimplemented code has passed a check.
+### 6.2 Relationship selectors
 
-Endpoint kinds matter. A file import originates from a file, even if a class in that file consumes the import. A selector restricted to
-classes cannot identify file-level import sources. The validator should reject combinations that are provably impossible and report
-unexpectedly empty matches during binding.
+A `relationships` field is a `List<Relationship>`. A Relationship is a kind string or an object containing a required `kind` with the same
+string and, only for `IMPORTS`, an optional `importKind` of type `Choice<ImportKind>`. A bare string is equivalent to an object with only
+`kind`. An occurrence qualifies if any entry matches both its kind and any attribute filter. Overlapping alternatives select that occurrence
+once.
 
-### 6.2 Relationship selection
+| Kind              | Evidence selected                                                                        | Included by default |
+| ----------------- | ---------------------------------------------------------------------------------------- | ------------------- |
+| `IMPORTS`         | A file imports or re-exports a module.                                                   | Yes                 |
+| `CALLS`           | A resolved invocation or construction.                                                   | Yes                 |
+| `TYPE_DEPENDS_ON` | A recorded explicit or inferred type dependency.                                         | Yes                 |
+| `EXTENDS`         | A declared inheritance relationship.                                                     | Yes                 |
+| `IMPLEMENTS`      | An explicit implementation relationship. Structural compatibility alone is insufficient. | Yes                 |
+| `READS`           | A recognised read.                                                                       | Yes                 |
+| `WRITES`          | A recognised mutation.                                                                   | Yes                 |
+| `REFERENCES`      | A recorded reference to a declaration.                                                   | Yes                 |
+| `RENDERS`         | A recognised component rendering relationship.                                           | Yes                 |
+| `IPC`             | A supported inter-process relationship in the direction recorded by Metalmark.           | No                  |
+| `TESTS`           | A recognised test invocation.                                                            | No                  |
 
-Daggerwing evaluates direct relationships by default. A list of relationship kinds selects their union. The proposed version 1 default for
-general dependency rules comprises `IMPORTS`, `CALLS`, `TYPE_DEPENDS_ON`, `EXTENDS`, `IMPLEMENTS`, `READS`, `WRITES`, `REFERENCES` and
-`RENDERS`. Specialised relationships such as `IPC` and `TESTS` require explicit selection. A future Metalmark release adding a kind must not
-silently expand an existing policy.
+Omission uses the nine marked kinds for `forbid`, `allow-only` and `acyclic`. The set is fixed for version 1. Explicit lists replace it.
+`access-through` has its own fixed selection. Each rule examines direct occurrences. Only `acyclic` reasons about paths, and those paths
+exist in the component projection. No operator implies transitive declaration reachability.
 
-An import filter can narrow the selection further.
+`ImportKind` is one of `type-only`, `runtime`, `side-effect`, `dynamic` or `require`. Use the classification supplied for the source
+occurrence, including mixed imports classified as `runtime`. This describes syntax, without predicting emitted code. Read each record in an
+edge's evidence array separately before grouping findings. For example, the following filter excludes only the type-only form.
 
 ```json
 {
@@ -306,51 +554,246 @@ An import filter can narrow the selection further.
 }
 ```
 
-This excludes type-only imports. Metalmark can group several occurrences into one edge. Daggerwing evaluates each evidence record before
-grouping findings for display. An ordinary import and a type-only import of the same module must remain distinguishable. The classification
-describes source syntax. Whether a bundler retains an import is a different question.
+```typescript
+import type { PaymentResult } from "../payments/index";
+import { refund } from "../payments/index";
+```
 
-### 6.3 Operators
+Even if the graph contains a single import edge, only the second line qualifies. A change in that evidence can change a verdict while both
+endpoint IDs and the edge kind stay fixed.
 
-For a candidate occurrence let _s_ be its source and _t_ its resolved target. First apply the source selector, relationship filter and
-applicable scope. Then evaluate the operator.
+### 6.3 Constraint grammar
 
-| Operator         | Condition establishing a violation                                                                                            |
-| ---------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `forbid`         | The target matches `to`.                                                                                                      |
-| `allow-only`     | The target falls outside `to` within the explicitly selected scope.                                                           |
-| `access-through` | An incoming file import from a different owner resolves inside the interface's component but outside its listed entry points. |
-| `acyclic`        | The selected component graph contains a directed cycle.                                                                       |
+Each Constraint is a closed object formed by the common properties and exactly one operator row below. A field absent from that row and the
+common properties is forbidden. Operator names are literal strings.
 
-For `forbid`, scope defaults to `all`. For `allow-only`, the author must select a scope. The four choices are `all` for all qualifying
-outgoing relationships, `internal` for the same owner, `cross-component` for different governed owners and `external` for resolved packages.
-Missing ownership can make a decision indeterminate. A known out-of-scope file is distinct from a resolved external package.
+| Common property | Type                          | Meaning                                                          |
+| --------------- | ----------------------------- | ---------------------------------------------------------------- |
+| `id`            | Required Id                   | Stable identifier unique across the constraint array.            |
+| `type`          | Required operator name        | Selects the operator-specific fields and semantics.              |
+| `description`   | Optional Text                 | Human-readable instruction.                                      |
+| `rationale`     | Optional Text                 | Reason for the decision. Neither text field affects the verdict. |
+| `severity`      | Optional `error` or `warning` | Defaults to `error`. Controls enforcement only.                  |
 
-`access-through` checks imports, including re-exports represented as imports. It places no restriction on relationships within the owning
-component. An approved entry point does not grant another component permission to depend on it. A separate dependency rule may still
-prohibit access.
+| Operator         | Additional required fields                                 | Additional optional fields                                                  |
+| ---------------- | ---------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `forbid`         | `from` and `to`, both Selector                             | `scope` (default `all`), `relationships`                                    |
+| `allow-only`     | `from` and `to`, both Selector, and `scope`                | `relationships`                                                             |
+| `access-through` | `from` (Selector), `interface` (one declared interface Id) | None                                                                        |
+| `acyclic`        | None                                                       | `components` (`List<Id>`, default all declared components), `relationships` |
 
-For `acyclic`, project each qualifying relationship onto its owners, discard self-edges and retain both endpoints only when they belong to
-the selected component set. Omitting the set selects all components. Report each cyclic strongly connected group with a concrete path and
-source evidence for every step. Two independent declarations can create opposite dependencies between components without forming a
-declaration-level cycle. The result describes component coupling and cannot establish recursive execution.
+The root `scope` object selects files. A constraint's `scope` is a string selecting relationships. The two apply in sequence. For a source
+`s` and resolved target `t`, use the following tests.
 
-### 6.4 Composition and validation
+| Constraint scope  | Candidate relationship                                                                                        |
+| ----------------- | ------------------------------------------------------------------------------------------------------------- |
+| `all`             | Any qualifying occurrence from a governed source, including internal, out-of-scope and external destinations. |
+| `internal`        | Both endpoints are governed and have the same owner.                                                          |
+| `cross-component` | Both endpoints are governed and have different owners.                                                        |
+| `external`        | The target is a resolved package, including a recognised Node built-in package node.                          |
 
-Every applicable constraint must hold. Two allowlists governing the same candidates admit only their intersection. Declaration order and
-pattern specificity never override a prohibition. Unaddressed relationships are unconstrained. An agent querying such a relationship should
-be told that no relevant policy was found.
+If an endpoint is known to be outside governance, both owner-based scopes are false. If both are governed but a required owner is unknown,
+those scopes are undecided. A known out-of-scope file is never an external package. To restrict destinations beyond known components, use
+`all` with an explicit target selector. Unknown resolution is handled in Section 6.6.
 
-The proposed reader rejects duplicate JSON keys before ordinary parsing can discard them. Strict Zod schemas reject unknown properties and
-malformed operators. Semantic validation checks unique rule IDs, supported language versions and references between declarations. Binding to
-a project then checks ownership, required classifications and entry-point locations. A missing entry point in a planned component is an
-implementation readiness finding. A reference to an undeclared interface is a specification error.
+### 6.4 Operator semantics
+
+For each resolved evidence occurrence `e` with endpoints `s` and `t`, let `Q(e)` mean that its source is governed, `from(s)` matches, its
+relationship filter matches and its constraint scope admits the pair. Let `T(t)` mean that `to` matches the target. Evaluate the following
+violation predicates independently. A true predicate establishes a counterexample.
+
+#### 6.4.1 Forbid
+
+The violation predicate is `Q(e) AND T(t)`. Restricting one relationship kind leaves the others untouched.
+
+```json
+{
+	"id": "domain-no-infrastructure",
+	"type": "forbid",
+	"from": { "classification": { "layer": "domain" } },
+	"to": { "classification": { "layer": "infrastructure" } },
+	"relationships": ["TYPE_DEPENDS_ON", "CALLS"]
+}
+```
+
+This fragment assumes a declared `domain` layer. A domain return type that Metalmark resolves to an infrastructure declaration violates the
+rule even if it is inferred. An import alone cannot establish either selected relationship. Conversely, an import-only rule cannot establish
+the absence of an inferred type dependency.
+
+#### 6.4.2 Allow-only
+
+The violation predicate is `Q(e) AND NOT T(t)`. The rule imposes no obligation to use any listed target. Every candidate outside the
+permitted set is a violation. If the destination selector currently matches nothing, the allowed set is empty. Do not skip the rule.
+
+```json
+{
+	"id": "orders-components",
+	"type": "allow-only",
+	"scope": "cross-component",
+	"from": { "component": "orders" },
+	"to": { "component": "payments" },
+	"relationships": ["IMPORTS"]
+}
+```
+
+An import from Orders into Payments passes. An import into a third governed component fails. Imports within Orders and imports of
+`node:crypto` are outside this rule. The external allowlist in Section 5.6 separately checks the latter. To prohibit all cross-component
+imports, use `forbid` with this scope and `"to": {"all": true}`.
+
+#### 6.4.3 Access-through
+
+Let `C` be the owner declared by the referenced interface and `P` its set of exact entry-point paths. Select every `IMPORTS` occurrence,
+including type-only imports and re-exports, from governed files matching `from`. A violation occurs when the source owner differs from `C`,
+the destination owner is `C` and the resolved destination path is outside `P`. Internal imports and targets belonging to other components
+are outside the rule. A path alias resolving to a listed file passes. There is no implicit permission to depend on `C`.
+
+```typescript
+// Two alternative imports in src/orders/CancelOrder.ts
+import { refund as viaEntry } from "../payments/index";
+import { refund as viaImplementation } from "../payments/application/refund";
+```
+
+Under `payments-entry` the first import passes and the second fails, even when both names resolve to the same function. A `CALLS` edge to
+that function cannot itself violate this operator. If two applicable interfaces restrict entry into the same component, a qualifying import
+must satisfy both. List alternative paths together on one interface to authorise their union.
+
+#### 6.4.4 Acyclic
+
+Build an induced directed graph on the selected components. For each matching relationship with two known, distinct owners in that set, add
+an edge from the source owner to the target owner. Coalesce parallel component edges while keeping all their evidence. Exclude internal
+edges and edges incident to omitted components. A path may mix selected kinds.
+
+Each strongly connected group of two or more components constitutes one violation. Report its sorted members, its internal directed edges
+and a closed witness path with at least one source occurrence per step. For a deterministic witness, start at the smallest member ID and
+choose the shortest cycle through it, breaking ties by the sequence of IDs in ascending lexicographic order. For parallel evidence choose
+the first by normalised file, line, column, kind and endpoint IDs, in that order. Compare strings by Unicode code point and coordinates
+numerically.
+
+For example, `Orders.create → Payments.charge` and `Payments.refund → Orders.find` form a two-component cycle. No invocation path between
+`charge` and `refund` is required. Removing the second edge breaks the cycle. A third, excluded component cannot serve as a hidden
+intermediate step.
+
+### 6.5 Composition and policy queries
+
+All applicable constraints hold simultaneously. Reordering them, changing prose or adding a broader allowlist cannot neutralise a
+prohibition. Two applicable allowlists admit only their intersection. There is no implicit permission to access an internal file, no rule
+priority and no exception syntax. Unaddressed relationships are unconstrained. A warning-level prohibition is still a prohibition when
+answering a query.
+
+For a proposed direct relationship, first bind any supplied file paths using the same scope and mapping rules. An applicable `forbid`
+restricts only matching destinations. An `allow-only` governs every destination inside its candidate scope. An `access-through` governs
+incoming imports into its owner. An `acyclic` check on a proposed edge asks whether adding that edge creates a cycle through it, including
+whether the target already reaches the source in the selected graph. Report existing cycles separately. A same-owner edge cannot create a
+projected cycle.
+
+| Query decision  | Condition, in descending precedence                                                                                      |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `prohibited`    | At least one applicable rule rejects the proposal.                                                                       |
+| `indeterminate` | No rejection is established and a missing endpoint fact or graph could change the decision. List the outstanding checks. |
+| `permitted`     | At least one restriction governs the proposal, all governing checks can be evaluated and none rejects it.                |
+| `unconstrained` | No restriction governs the proposal.                                                                                     |
+
+A query for an import into Payments without a destination file can return the approved paths, but cannot certify entry-point compliance. A
+component-only question also cannot establish the layer of a particular callee. Preserve any outstanding checks even when another rule
+establishes a prohibition.
+
+### 6.6 Incomplete evidence and result precedence
+
+Evaluate missing facts using three truth values. A known false operand makes an AND false. A known true operand makes an OR true. Otherwise
+a combination containing unknown is unknown. Negating unknown leaves it unknown. Test known endpoint facts before inferring uncertainty. In
+particular, a computed import from Orders cannot affect a write-only rule for Payments.
+
+Preserve the facts available at each unresolved site. Ask whether any destination consistent with those facts could change the result.
+Unresolved evidence alone cannot establish a prohibited destination.
+
+- For an import, use the importing file as the source even when the unresolved record identifies an enclosing declaration. Retain that
+  declaration as context. Respect known import forms. A computed specifier or missing module leaves the target open unless other evidence
+  narrows it. A known external package with unknown identity can affect an external allowlist but cannot establish a cross-component import.
+- A relative fallback is an authored reference. Match the fallback edge and unresolved record by normalised file, source position, import
+  form and specifier. Count that site once and never treat the guessed path as a verified destination.
+- A call with no local target may be a callback or external operation. Do not infer either from the reason alone. A proven external target
+  cannot violate an internal call restriction. For an unknown callback retain possible local targets consistent with the source,
+  relationship and known facts. An unsupported scope limits confidence only in checks that could involve the missing evidence.
+- Preserve compiler and mapper diagnostics. A missing file or analysis region affects predicates whose evidence it could hide. If the
+  affected extent cannot be bounded, mark potentially affected checks partial. Unrelated type errors do not imply missing dependencies. An
+  empty unresolved list cannot certify runtime completeness.
+
+For cycles, use the resolved projection for confirmed findings. Do not add edges for alternative owners of an ambiguously bound file. That
+binding error stands separately. For instance, if both Orders and Payments refer to a file owned by either one, combining both assignments
+invents a cycle absent under either single assignment. If the binding error can affect the cycle check, mark coverage partial. For genuinely
+unresolved references from known owners, a second projection may include all plausible component destinations. A possible cycle involving an
+uncertain edge indicates a coverage gap only. This conservative approximation can overestimate which cycles are possible together.
+
+For each constraint apply these tests in order.
+
+1. Return `violated` if any counterexample is confirmed. Independently retain partial coverage and unresolved sites.
+2. Return `indeterminate` if no counterexample is confirmed and relevant evidence is missing.
+3. Return `not-applicable` when no eligible source element matches, or fewer than two selected components have governed files for a cycle
+   rule. Report the empty selection. A source with no outgoing occurrences still counts as a source.
+4. Otherwise return `satisfied` within the stated static analysis scope.
+
+Severity never changes a predicate. For a full check, an error-level violation or binding error blocks acceptance. A confirmed warning alone
+does not. Strict CI additionally blocks relevant indeterminacy, including incomplete coverage that could hide further violations. Ordinary
+evaluation must expose uncertainty even when the caller permits it. Invalid documents, malformed output and failed analysis cannot produce a
+successful conformance verdict. Section 8 defines how a comparison treats pre-existing findings and changes in coverage.
+
+### 6.7 Validation and counterexamples
+
+Apply validation in four stages. Diagnostics identify the stage and affected property path, plus the constraint ID or source location when
+available. Stop evaluation for an unreadable document or invalid policy. A binding error must remain visible even when independent rules can
+still be evaluated.
+
+1. **Parse.** Enforce the JSON rules in Section 5.1 before duplicate keys can be lost.
+2. **Check shapes.** Use strict Zod schemas for required fields, types, enum values, non-empty alternatives and the closed operator shapes.
+   Reject unknown keys even inside nested objects.
+3. **Resolve references.** Check unique IDs, every referenced component, dimension, value and interface, and statically incompatible
+   endpoint combinations. These checks require no implementation graph.
+4. **Bind.** Apply Sections 5.2–5.5 to the selected source inventory. Distinguish invalid mappings from planned but empty declarations. An
+   empty target selection emits a diagnostic without rewriting the operator's predicate.
+
+For static endpoint checks, consider each selected relationship separately. Intersect the possible sources with `from` and the possible
+destinations with `to`, respecting the scope. A `name` requires a declaration, `package` requires a package, and file, owner or
+classification predicates require a file-backed endpoint. Only governed file-backed sources participate. An external scope admits only
+package targets. Both ownership scopes need file-backed endpoints. `access-through` requires a file source. Apply these additional language
+checks against the relationship semantics of the bundled dependency.
+
+- `IMPORTS` originates at a file and reaches a file or package. Only imports can target a package.
+- `TESTS` originates at a file and reaches a supported callable or constructor.
+- `IMPLEMENTS` originates at a class. `EXTENDS` originates at a class or interface. For example, a function cannot implement an enum.
+- Reject any other provably impossible combination. Keep uncertain combinations if the kind alone cannot decide them. The absence of a
+  particular instance in today's project is never evidence of static impossibility.
+
+Reject a rule with no possible pair across all its selected kinds. For a mixed `allow-only`, a kind that can enter the candidate scope but
+cannot match the destination will reject every such occurrence. Issue `UNREACHABLE_RELATIONSHIP_TARGET` for each such kind while preserving
+the original predicate. Apply this check to default kinds too. A kind that cannot enter the candidate scope needs no warning. For example,
+`scope: "all"` with a package destination and both `IMPORTS` and `CALLS` rejects local calls. Use `scope: "external"` and `IMPORTS` to
+constrain only package imports.
+
+The following fragments are deliberately invalid. Each replaces the indicated field or object in an otherwise valid document.
+
+| Invalid input                                                                                | Required rejection                                    |
+| -------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| Root members `"version": 1, "version": 1`                                                    | Duplicate key during parsing, even with equal values. |
+| Root field `"version": "1"`                                                                  | Wrong type.                                           |
+| Selector `{"all": true, "component": "orders"}`                                              | Universal selector combined with another predicate.   |
+| Selector `{"component": []}`                                                                 | Empty choice.                                         |
+| Selector `{"classification": {"layer": "domian"}}` in Commerce                               | Unknown value in a declared dimension.                |
+| Component `{"include": ["../shared/**"]}`                                                    | Parent traversal in a pattern.                        |
+| Interface `{"component": "orders", "entryPoints": ["src/orders/*"]}`                         | Wildcard in an exact path.                            |
+| Relationship `{"kind": "CALLS", "importKind": "runtime"}`                                    | Import attribute on another kind.                     |
+| Rule `{"id":"a","type":"allow-only","from":{"all":true},"to":{"component":"orders"}}`        | Missing explicit relationship scope.                  |
+| Rule `{"id":"b","type":"access-through","from":{"kind":"class"},"interface":"payments-api"}` | Class cannot originate a file import.                 |
+| Rule `{"id":"c","type":"acyclic","from":{"all":true}}`                                       | Operator does not accept `from`.                      |
+
+Version 1 has no `require` operator, transitive selector, arbitrary Boolean expression, template expansion, nested ownership, executable
+predicate or policy exception. An implementation must reject unsupported syntax rather than reinterpret it as a weaker policy. Historical
+debt in Section 8 is a comparison decision, never an implicit exception.
 
 ## 7. Evidence, uncertainty and reporting
 
 A confirmed violation and incomplete coverage can coexist. The evaluator should retain both. For each applicable constraint, a confirmed
 counterexample establishes a violation. If none is established and a known gap could change the answer, the result is indeterminate.
-Otherwise the constraint is satisfied within the documented analysis scope. Invalid inputs and failed analysis are operational errors.
+Otherwise Section 6.6 distinguishes satisfied constraints from inapplicable ones. Invalid inputs and failed analysis are operational errors.
 
 Consider a computed import in Orders.
 
@@ -420,29 +863,42 @@ evaluation. Daggerwing's own verdicts remain to be tested.
 
 ### 8.2 Comparing findings
 
-Let **F(P, S)** denote the findings obtained under policy **P** for snapshot **S**. Evaluate both snapshots under one explicitly chosen
-policy. For comparable findings, the difference between the candidate and baseline sets gives introduced findings. The reverse difference
-gives candidates for resolution. The intersection gives persistent findings.
+Compare a multiset of findings under one fixed policy. A multiset retains how many times each key occurs. Prefix every key with the
+constraint ID and operator. Use semantic endpoint identities from the snapshot with architectural paths rebased to the same root. Preserve
+declaration IDs, resolved package names and component IDs. Locations, diagnostic prose, witness ordering and severity are never identities.
 
-A finding can be called resolved only when the candidate still supplies enough evidence to evaluate it. A disappearing edge accompanied by
-an unresolved target may indicate lost coverage. Similarly, a newly visible violation may have existed in an incompletely analysed baseline.
-Report uncertain comparisons separately.
+| Finding                    | Remaining key and unit counted                                                                                                                                               |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `forbid` or `allow-only`   | Source, target, relationship kind and any attributes explicitly tested by the rule. Count distinct qualifying evidence occurrences.                                          |
+| `access-through`           | Importer, interface ID and resolved destination file. Count each bypassing import site.                                                                                      |
+| `acyclic`                  | Compare distinct ordered owner pairs participating in a selected cycle. Count each pair once. Report sorted group membership separately so merges and splits remain visible. |
+| Mapping or interface error | Diagnostic code, architectural path and relevant dimension or interface ID. Compare candidate owners and values as details.                                                  |
+| Coverage gap               | Affected rule or mapping obligation, file, relationship kind where available and reason. Track separately from confirmed findings.                                           |
 
-Finding identity should include the constraint ID, relevant relationship kind, semantic endpoints and attributes that affect the rule. Line
-numbers locate evidence but should not determine identity. Retain occurrence counts so a second illegal access cannot disappear into an
-existing group. For cycles, compare the participating component edges as well as group membership. A moved or renamed declaration can appear
-as a removal and an addition when its identity cannot be reconciled confidently.
+For a comparable key with baseline count `b` and candidate count `h`, report `min(b,h)` persistent, `max(0,h-b)` introduced and `max(0,b-h)`
+resolved occurrences. Grouping for display must not change these counts. One additional illegal call counts even if another identical call
+already exists. If a move or rename breaks identity, show removal and addition unless continuity can be established. Do not infer continuity
+from a shared name alone.
 
-An existing project can initially block newly introduced violations while retaining historical findings for review. Replacing one violation
-with another must fail this check even when the total count is unchanged. Historical debt confers no general permission to repeat a
-violation elsewhere.
+Compare counts only where both snapshots support the conclusion. Lost resolution can make a disappearance uncertain. A gap in the baseline
+can make a newly visible occurrence uncertain too. Preserve confirmed findings even when their change classification is uncertain. A
+change-only check blocks introduced errors, including a replacement violation with no net count increase. Strict enforcement additionally
+blocks uncertain comparisons. Existing findings remain visible. Invalid inputs and binding failures prevent a clean comparison.
 
 ### 8.3 Policy changes
 
-A patch can also change the rules. Comparing the old implementation under the old policy with the new implementation under the new policy
-conflates two decisions. The default review should apply the approved baseline policy to both implementations and disclose changes to the
-specification separately. A reviewer can then hold the candidate implementation fixed and compare both policies to see which findings the
-proposed policy would remove or introduce.
+For `-diff`, read the approved `daggerwing.json` at the project root in the base revision and apply it to both endpoints. Use the same
+project-relative location for staged, working-tree and patch comparisons. Invoke the CLI at the project root even when the Git repository
+root is higher. The working copy of the policy cannot replace a missing or invalid baseline. A missing baseline policy is an explicit error.
+A candidate deletion, edit or invalid replacement of the policy must be reported separately and cannot weaken the baseline check. Record the
+base revision, resolved tree and policy identity with the result.
+
+Report project configuration changes separately from policy changes, including inherited configuration when known. Compare source inventory,
+scope, owners, classifications and coverage at both endpoints. Distinguish files added or deleted in Git from existing files entering or
+leaving compiler analysis or architectural scope. A confirmed source deletion can resolve a finding when its dependency is gone. If a file
+merely drops out of analysis or the reason cannot be established, record uncertain coverage. A changed `tsconfig.json` that hides a
+directory cannot earn a repair. Failure to analyse the selected project stops comparison. A separate policy review can hold the candidate
+implementation fixed and compare both policies to isolate their effects.
 
 A local executable cannot ensure that a contributor runs it or preserves its configuration. Independent enforcement depends on how the
 repository selects the approved policy and controls its review process.
@@ -469,13 +925,135 @@ This distinction keeps simple guidance inexpensive. Mapping a proposed filename 
 implementation-dependent verdict requires the relevant snapshot. A passing architecture check leaves compilation, functional tests and
 review of business behaviour necessary.
 
+### 9.1 Phase I command contract
+
+Run exactly one of `daggerwing -validate` or `daggerwing -inspect [-strict]` from the TypeScript project root. Reject missing, repeated,
+combined or unknown options and positional arguments. There is no policy path option. Read the policy once and use that document for the
+entire invocation.
+
+- `-validate` performs parsing, structural checks and semantic checks from Section 6.7. A structurally and semantically valid policy
+  succeeds even before the project configuration or source files exist. Never launch Metalmark or require an implementation inventory.
+- `-inspect` performs the same checks first. Only after they succeed, invoke Metalmark with `-graph -include-unresolved` and `-project`
+  pointing to the root-relative project selection. Bind elements, classify files, inspect entry points and report selector matches. Do not
+  execute the Phase II constraint operators. A successful child exit can carry diagnostics. Preserve them and distinguish incomplete
+  evidence from process failure.
+- `-strict` on inspection blocks on relevant coverage gaps. Zero governed files is one such gap. An empty individual component or a
+  deliberately optional unassigned classification alone is not. Keep external mapper execution disabled.
+
+### 9.2 Daggerwing reports
+
+Write exactly one UTF-8 JSON object to stdout, including on failure. Keep child stderr and operational log text off stdout. A machine
+consumer can decide the outcome from `status`, the exit code and structured diagnostics without parsing log text. The following examples
+define Daggerwing's output. They do not duplicate Metalmark's report format.
+
+```json
+{
+	"command": "validate",
+	"reportVersion": 1,
+	"status": "success",
+	"specification": { "path": "daggerwing.json", "version": 1 },
+	"diagnostics": []
+}
+```
+
+Every Phase I report includes these five fields. `command` is `validate` or `inspect`, or null when no single command was selected.
+`specification.path` is always `daggerwing.json`. Its version is null until a supported version is established. Output nulls are distinct
+from the prohibition on nulls in the input language. Only a completed inspection adds `project`, `summary`, `files`, `components`,
+`classifications`, `interfaces` and `selections`. Include these even when binding errors exist. If inspection could not run, omit them
+rather than reporting a fictitious empty inventory.
+
+For the minimal policy in Section 5.1 and a single `src/empty.ts` containing only `export {};`, the expected result is
+
+```json
+{
+	"command": "inspect",
+	"reportVersion": 1,
+	"status": "success",
+	"specification": { "path": "daggerwing.json", "version": 1 },
+	"project": "tsconfig.json",
+	"summary": {
+		"sourceFiles": 1,
+		"governedFiles": 1,
+		"assignedFiles": 1,
+		"unassignedFiles": 0,
+		"ambiguousFiles": 0,
+		"collisionFiles": 0
+	},
+	"files": [
+		{
+			"file": "src/empty.ts",
+			"scope": "governed",
+			"ownership": { "state": "assigned", "candidates": ["app"] },
+			"classifications": {},
+			"declarations": []
+		}
+	],
+	"components": [{ "id": "app", "files": ["src/empty.ts"] }],
+	"classifications": [],
+	"interfaces": [],
+	"selections": [],
+	"diagnostics": []
+}
+```
+
+Count unique inventoried file identities. Partition governed files into assigned, unassigned, ambiguous and collision counts, with
+collisions taking precedence. Include every inventoried file, even outside scope. Use the Section 5.3 scope labels. For a collision include
+the original source identity as `sourceId` and use ownership state `collision` with no candidates. Outside governance set `ownership` to
+null and `classifications` to an empty object. Each governed dimension maps its ID to `{state, candidates}` using Section 5.4. List the IDs
+of contained declarations in `declarations`.
+
+| Collection        | Required record contents                                                                                                                                                                                                 |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `components`      | One `{id, files}` per component. List only uniquely assigned paths. Include empty components.                                                                                                                            |
+| `classifications` | One record per dimension with `id` and counts `assigned`, `absent`, `missing`, `ambiguous` and `undetermined` summing to the governed count. Count unavailable bindings as undetermined.                                 |
+| `interfaces`      | One `{id, component, entryPoints}` per interface. Each entry is `{file, state}` with state `bound`, `planned`, `missing`, `invalid` or `undetermined` according to Section 5.5.                                          |
+| `selections`      | One `{constraint, side, matches, uncertain}` per explicit element selector. Use `from` or `to` for side. Count distinct definite and possible-only elements before relationship traversal. Include inventory-only files. |
+| `diagnostics`     | One record per issue as defined below. Preserve original Metalmark diagnostics within their corresponding records.                                                                                                       |
+
+Sort records by ID, paths by normalised path then source identity, selections by constraint then side, and alternatives by value. Sort
+diagnostics by stage order, code, property path, file, line and column, with absent fields first. Use Unicode code-point ordering for
+strings and numeric ordering for coordinates. Break remaining ties by the ordered field values. Preserve input array positions in diagnostic
+pointers. Equivalent reordered specifications must yield the same decisions.
+
+### 9.3 Diagnostics and exit status
+
+A diagnostic requires `code`, `stage`, `severity` and `message`. Codes are stable uppercase identifiers. Use `info`, `warning` or `error`
+for diagnostic severity. Include a JSON Pointer in `path` when a policy property is involved, a root-relative `file` for source problems,
+one-based `line` and `column` when known, and relevant `constraint`, `dimension`, `interface` or `candidates` for binding details. Omit
+inapplicable fields. Use `coverageGap: true` for uncertainty affecting the requested operation. Include the original record as `origin` for
+an analyser diagnostic. A compiler error does not by itself establish an architectural violation or a failed subprocess.
+
+| Stage, in processing order | Diagnostic examples                                                                                             | Treatment                                                                                            |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `invocation`               | `INVALID_ARGUMENTS`, `POLICY_NOT_FOUND`                                                                         | Reject invalid usage or a missing root policy.                                                       |
+| `parse`                    | `INVALID_JSON`, `DUPLICATE_KEY`, `INVALID_ENCODING`                                                             | Specification error.                                                                                 |
+| `structure`                | `UNKNOWN_PROPERTY`, `INVALID_VALUE`, `UNSUPPORTED_VERSION`                                                      | Specification error.                                                                                 |
+| `semantics`                | `DUPLICATE_ID`, `UNKNOWN_REFERENCE`, `IMPOSSIBLE_ENDPOINTS`                                                     | Specification error. Partial incompatibility in an allowlist is a warning under Section 6.7.         |
+| `analysis`                 | `ANALYSIS_FAILED`, `INVALID_OUTPUT`, `ANALYSER_DIAGNOSTIC`                                                      | Failed invocation or unusable output is operational. Preserve valid analyser diagnostics separately. |
+| `binding`                  | `PATH_COLLISION`, `AMBIGUOUS_OWNER`, `CLASSIFICATION_CONFLICT`, `REQUIRED_VALUE_MISSING`, `INVALID_ENTRY_POINT` | Binding error. Keep independent mappings visible.                                                    |
+| `binding`                  | `UNASSIGNED_FILE`                                                                                               | Apply the configured error, warning or suppression.                                                  |
+| `binding`                  | `EMPTY_COMPONENT`, `PLANNED_ENTRY_POINT`, `EMPTY_SELECTION`                                                     | Information. Absence of an optional classification needs no individual diagnostic.                   |
+| `binding`                  | `MISSING_ENTRY_POINT`                                                                                           | Error for an implemented component.                                                                  |
+| `binding`                  | `EMPTY_SCOPE`, `UNCERTAIN_COVERAGE`                                                                             | Coverage warning. Blocks strict inspection.                                                          |
+
+When several outcomes coexist, use the first applicable row below. Include all diagnostics obtained before a necessary stop. Later commands
+share these exit categories. Phase I never reports a relationship violation.
+
+| Exit | Status                  | Condition                                                                                                               |
+| ---- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| 4    | `operational-error`     | Invalid usage, I/O failure other than a missing policy, failed analyser or unusable output.                             |
+| 2    | `invalid-specification` | Missing root policy, malformed document or invalid declaration. Stop before analysis.                                   |
+| 1    | `failed`                | Binding error, including an unassigned file at error severity, or an enforced architectural violation in a later phase. |
+| 3    | `indeterminate`         | Strict enforcement with relevant incomplete coverage and no higher-priority failure.                                    |
+| 0    | `success`               | Operation completed with none of the above. Warnings and informational diagnostics remain visible.                      |
+
 ## 10. Cost, reproducibility and limits
 
 The initial evaluator should index files, owners and relationships in memory. Constructing a component graph from a selected set of edges
 takes linear time in the size of that input. Finding strongly connected components is also linear in the projected graph. Total cost
 includes compiler analysis, JSON transport, selector matching, the number of applicable constraints and evidence formatting.
 
-The subprocess adapter should consume stdout incrementally, keep stderr separate and reject truncated or incompatible reports. Streaming
+The subprocess adapter should consume stdout incrementally, keep stderr separate and reject truncated or malformed output. Streaming
 transport alone does not bound the memory needed to parse a complete graph. Evaluating the baseline before loading the candidate can reduce
 peak memory if only findings, coverage and comparison evidence need to survive. Full-snapshot evaluation provides a reference against which
 any later incremental algorithm can be tested.
@@ -510,7 +1088,7 @@ integration cases. Controlled malformed reports can test failures that are diffi
 A phase passes when its audit and all preceding audits pass from a clean build. Each audit must list its cases, report failures by criterion
 ID and return a non-zero exit status for a missing, skipped or failing required case. An expected rejection counts as a pass only when the
 test observes the intended diagnostic and exit status. A crash must never satisfy a rejection test. Keep performance measurements and
-comparative studies in Section 11 separate from these functional release criteria.
+comparative studies separate from these functional release criteria.
 
 ### Phase I — Specification and architectural mapping
 
@@ -520,7 +1098,7 @@ enabling enforcement.
 **Deliverables**
 
 - A TypeScript CLI with `-validate` and `-inspect`, a version 1 Zod specification and a locally distributed JSON Schema. Include the
-  Commerce example from Section 5 as a runnable fixture.
+  Commerce example from Section 5.6 as a runnable fixture.
 - A subprocess adapter for the installed Metalmark dependency. Request `-graph -include-unresolved`, validate the JSON report and retain
   source inventory, locations, relationship evidence and diagnostics.
 - Scope and path matching, unique component ownership, independent classification dimensions, selector binding and interface entry-point
@@ -528,13 +1106,26 @@ enabling enforcement.
 
 **Acceptance criteria** — `npm run audit -- phase-i`
 
-| ID  | Required observation                                                                                                                                                                                                            |
-| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| I.1 | Validate the Section 5 policy without launching Metalmark. Reject duplicate JSON keys, unknown properties, an unsupported version, duplicate constraint IDs and undeclared references. Identify the offending key or reference. |
-| I.2 | Inspect a project whose TypeScript configuration is in a subdirectory. Match rebased paths, include hidden files, apply exclusions and assign a file containing only `export {};` even when it has no graph node.               |
-| I.3 | Map a declaration to one owner and two independent dimensions. Reject overlapping ownership and conflicting values within one dimension. Report a missing required layer while accepting an omitted optional one.               |
-| I.4 | Distinguish an empty planned component, an unassigned file, a missing entry point and an entry point owned by the wrong component. Changing the unassigned policy from warning to error changes the exit result.                |
-| I.5 | Consume a valid graph larger than 1 MiB without truncation. Preserve diagnostics on a successful Metalmark exit. Reject invalid JSON, an incompatible report and a failed subprocess without reporting an empty project.        |
+Each row requires every listed observation. Pair accepted inputs with rejected or deliberately unchanged controls. Run the Commerce policy
+and source inventory in Sections 5.6–5.7 as the shared positive fixture.
+
+| ID   | Required observation                                                                                                                                                                                                                          |
+| ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| I.1  | Parse valid UTF-8. Reject malformed bytes, unpaired surrogates, comments, trailing commas and duplicate keys at any depth, including escape-equivalent spellings. Accept a valid surrogate pair.                                              |
+| I.2  | Exercise every shape and operator, required field, enum, identifier, default and non-empty operand. Reject unknown nested fields, unsupported versions, coercions and forbidden operator fields. Allow empty constraints.                     |
+| I.3  | Resolve forward references and locally scoped value IDs. Reject duplicate constraint IDs and unknown component, dimension, value or interface references. Identify the property path.                                                         |
+| I.4  | Run at the project root. A missing local policy fails even with a valid ancestor policy. Reject `-config` and an authored parent path. Validate without a compiler or implementation. Inspect both default and nested project configurations. |
+| I.5  | Verify rebasing, case, dotfiles, Unicode `?`, `*`, zero and multiple `**` segments, literal punctuation and exclusion precedence. Reject invalid paths and embedded double stars. Preserve reported identities and diagnose collisions.       |
+| I.6  | Run the direct Metalmark dependency on Commerce and on a graph exceeding 1 MiB. Preserve diagnostics on successful exit. Reject invalid or truncated output and subprocess failure without inventing an empty project.                        |
+| I.7  | Include a node-less source. Distinguish excluded, outside-root and unmatched files. Omitted scope and empty scope object agree. Zero governed files warns and blocks strict inspection.                                                       |
+| I.8  | Verify all three ownership states, collision handling and each unassigned setting. Retain all candidates, preserve declaration inheritance across re-exports and keep independent bindings visible after an error.                            |
+| I.9  | Bind two dimensions independently. Exercise absent, missing, assigned, ambiguous and undetermined states, empty `requiredFor`, restricted owners and exclusions. Counts reconcile even when exclusions match classified files.                |
+| I.10 | Exercise every selector property, AND and OR composition, universal selection and empty matches. Reject impossible endpoint pairs. Warn on partially impossible allowlists without rejecting valid mixed rules or a future component.         |
+| I.11 | Bind exact, normalised entry paths. Distinguish planned, implemented but missing, uncertain, excluded, unassigned and incorrectly owned entry points. Reject wildcards.                                                                       |
+| I.12 | Confirm stage, code, severity, context and coverage for each diagnostic class. Retain analyser evidence and distinguish an unrelated type error from unavailable source coverage.                                                             |
+| I.13 | Check both commands against Section 9, including all five exits, precedence, single-object stdout, separate stderr and absent inventory on failure. Verify warning-only success and strict coverage failure.                                  |
+| I.14 | Generate the local editor schema, verify its dialect and compare its structural decisions with Zod across positive and negative fixtures. Document checks that require the document reader or semantic validator.                             |
+| I.15 | Repeat validation and inspection offline after installation. Identical inputs produce identical reports. Reordering declarations, alternatives or evidence preserves decisions. Confirm no writes to the analysed project.                    |
 
 ### Phase II — Architectural conformance
 
@@ -558,6 +1149,9 @@ violation.
 | II.4 | Detect a two-component cycle formed by unrelated pairs of files with no file-level cycle. Verify each step against source evidence. Removing the closing edge clears the finding. Internal edges and excluded components cannot complete the cycle.                                       |
 | II.5 | A computed import makes a relevant entry-point decision indeterminate without affecting an unrelated write rule. Adding a confirmed violation preserves both the violation and partial coverage. Distinguish these outcomes from an empty source selection.                               |
 | II.6 | For the same fixture, human and JSON reports agree on rule IDs, locations and outcomes. A warning alone succeeds. Strict CI fails for a confirmed error, relevant indeterminacy or invalid input and identifies which condition occurred.                                                 |
+
+Additionally, II.5 must cover a callback with no local target, a known external destination, a fallback path with duplicate evidence and a
+computed import with a declaration context. Verify that an ambiguous owner never produces a speculative cycle.
 
 ### Phase III — Architectural change analysis
 
@@ -584,6 +1178,10 @@ distinguish a repaired dependency from a dependency the analyser can no longer r
 | III.5 | Detect a new component cycle and an additional offending edge inside an existing cyclic group. Reordering the witness path alone produces no architectural change.                                                                                                                      |
 | III.6 | A patch that deletes the governing rule and introduces a violation still fails against the approved policy. Report the policy edit separately. If the selected policy cannot be loaded, stop with an explicit error.                                                                    |
 
+Also exercise III.3–III.6 with repeated occurrences, changed ownership, deletion versus removal from the compiler inventory, and separate
+policy and TypeScript configuration edits. Verify policy selection for committed, staged, working-tree and patch comparisons. A missing
+baseline policy must never silently select the candidate.
+
 ### Phase IV — Pre-implementation guidance and MVP release
 
 **Objective.** A human or coding agent can ask what a proposed change must satisfy, then verify the completed change using the same policy
@@ -596,17 +1194,17 @@ and evaluator.
 - `-query` for proposed relationships. Distinguish permitted, prohibited, unconstrained and indeterminate decisions. Identify checks that
   require a concrete target or a current graph.
 - A distributable npm CLI with all six commands from Section 9, local schema, example policies, machine-readable report documentation and a
-  worked agent and CI workflow. Document supported Metalmark and Node.js versions.
+  worked agent and CI workflow. Record the Metalmark release used and its Node.js requirements.
 
 **Acceptance criteria** — `npm run audit -- phase-iv`
 
-| ID   | Required observation                                                                                                                                                                                                                                                                        |
-| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| IV.1 | Explain a proposed `src/orders/CancelOrder.ts` before it exists. Predict its owner and relevant rules without starting Metalmark. After creating the file, `-inspect` agrees with the prediction. Flag an ambiguous proposed path.                                                          |
-| IV.2 | A component-only Orders-to-Payments import query identifies the approved entry point and outstanding checks. A concrete deep import is prohibited. An unrelated relationship with no governing rule is unconstrained.                                                                       |
-| IV.3 | A proposed import that would close a cycle remains undecided on that check without a graph. Given the graph, identify the cycle and verify that evaluating the equivalent patch produces the same rule ID and component path up to rotation.                                                |
-| IV.4 | Run the refund task end to end. Capture the relevant guidance, reject a patch that redirects the call and accept a corrected patch. All three reports identify the same policy. No LLM or network service participates in the verdict.                                                      |
-| IV.5 | Install the packed release into a clean fixture with its declared dependencies. With network access disabled after installation, run all six commands from outside the development checkout. Verify JSON output, exit statuses and that the analysed source and Git index remain unchanged. |
+| ID   | Required observation                                                                                                                                                                                                                                                                                                 |
+| ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| IV.1 | Explain a proposed `src/orders/CancelOrder.ts` before it exists. Predict its owner and relevant rules without starting Metalmark. After creating the file, `-inspect` agrees with the prediction. Flag an ambiguous proposed path.                                                                                   |
+| IV.2 | A component-only Orders-to-Payments import query identifies the approved entry point and outstanding checks. A concrete deep import is prohibited. An unrelated relationship with no governing rule is unconstrained.                                                                                                |
+| IV.3 | A proposed import that would close a cycle remains undecided on that check without a graph. Given the graph, identify the cycle and verify that evaluating the equivalent patch produces the same rule ID and component path up to rotation.                                                                         |
+| IV.4 | Run the refund task end to end. Capture the relevant guidance, reject a patch that redirects the call and accept a corrected patch. All three reports identify the same policy. No LLM or network service participates in the verdict.                                                                               |
+| IV.5 | Install the packed release into a clean fixture with its declared dependencies. With network access disabled after installation, run all six commands from the fixture project root outside the development checkout. Verify JSON output, exit statuses and that the analysed source and Git index remain unchanged. |
 
 ### Phase V — Virtual refactoring experiments
 
@@ -623,11 +1221,15 @@ and evaluator.
 
 | ID  | Required observation                                                                                                                                                                                                                                       |
 | --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| V.1 | Move a function virtually across a boundary so an unchanged caller acquires a prohibited target. Compare the result with an independently prepared equivalent Git patch. Both identify the same architectural regression.                                  |
+| V.1 | Use a supported virtual function move that yields a resolved prohibited dependency. Compare it with an equivalent manual patch. Require the same architectural regression and record the transformation mode.                                              |
 | V.2 | A permitted rename within a component introduces no architectural violation. An experiment with compiler errors reports those separately from any architectural findings. A rejected transformation yields no conformance verdict for the proposed state.  |
 | V.3 | Detect an evidence-only change in paired graph fixtures even when the compact graph delta is empty. Reject a missing or malformed virtual graph. Confirm that successful and failed experiments preserve source contents, untracked files and index state. |
 
-## 13. Conclusion
+Use separate controls for a rewritten import and an unchanged caller reached through a redirected export. Verify both against equivalent
+snapshots. If a move leaves an unresolved reference, assess lost evidence instead of asserting a resolved boundary crossing. The
+unchanged-caller control can use a patch when the transformation cannot preserve the caller.
+
+## 12. Conclusion
 
 The refund example gives Daggerwing a concrete test of usefulness. A reviewer should be able to see that an unchanged caller acquired a
 direct dependency on a provider, that the import still used the approved entry point and that a specific architectural decision explains why
