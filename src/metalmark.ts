@@ -63,8 +63,17 @@ const graph = z
 		// the inventory. Declarations and handlers must belong to a source.
 		const files = new Set(g.sourceFiles);
 		if (g.nodes.some((n) => n.kind !== "file" && n.file !== undefined && !files.has(n.file))) return false;
-		const ids = new Set(g.nodes.map((n) => n.id));
-		return ids.size === g.nodes.length && g.edges.every((e) => ids.has(e.from) && ids.has(e.to));
+		const nodes = new Map(g.nodes.map((n) => [n.id, n]));
+		if (nodes.size !== g.nodes.length) return false;
+		for (const edge of g.edges) {
+			const source = nodes.get(edge.from);
+			if (!source || !nodes.has(edge.to)) return false;
+			if (source.file !== undefined && !files.has(source.file)) return false;
+			if (edge.evidence.some((site) => !files.has(site.file))) return false;
+		}
+		return g.unresolved.every((site) =>
+			files.has(site.file) && (site.from === undefined || nodes.get(site.from)?.file === site.file),
+		);
 	});
 
 export function analyse(

@@ -713,7 +713,29 @@ check(2, "exact numeric version before rounding", (l) => {
 });
 const position = { file, line: 1, column: 1 };
 const fileNode = { id: "file:" + file, kind: "file", file, name: file };
+const external = { id: "external", kind: "file", file: "vendor/lib.ts", name: "lib.ts" };
+const call = { ...position, kind: "CALLS", endLine: 1, endColumn: 4, reason: "no-local-target" };
+const caller = { ...position, kind: "function", id: "caller", name: "run" };
+function importGraph(from: typeof fileNode, to: typeof fileNode, site = from.file) {
+	const evidence = [{ ...position, file: site, import: { kind: "runtime", resolution: "typescript", specifier: to.file } }];
+	return { nodes: [from, to], edges: [{ from: from.id, to: to.id, kind: "IMPORTS", evidence }] };
+}
+check(6, "external import target", (l) => {
+	const r = l.inspect(minimal, graph([file], importGraph(fileNode, external)), 0, true);
+	assert.deepEqual(r.files.map((f: Row) => f.file), [file]);
+});
+check(6, "unresolved caller belongs to its source", (l) => {
+	const extra = { nodes: [caller], unresolved: [{ ...call, from: caller.id }] };
+	l.inspect(minimal, graph([file, external.file], extra), 0, true);
+	const mismatched = { ...extra, unresolved: [{ ...call, from: caller.id, file: external.file }] };
+	issue(l.inspect(minimal, graph([file, external.file], mismatched), 4, true), "INVALID_OUTPUT", "analysis");
+});
 for (const [label, extra] of [
+	["import origin outside inventory", importGraph(external, fileNode)],
+	["unlisted import origin with inventoried evidence", importGraph(external, fileNode, file)],
+	["import evidence outside inventory", importGraph(fileNode, external, external.file)],
+	["unresolved source outside inventory", { unresolved: [{ ...call, file: external.file }] }],
+	["unknown unresolved caller", { unresolved: [{ ...call, from: "missing" }] }],
 	[
 		"declaration outside inventory",
 		{ nodes: [{ ...position, id: "opaque", file: "src/lost.ts", kind: "function", name: "lost" }] },
