@@ -1,23 +1,29 @@
 import { existsSync, mkdtempDisposableSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cases } from "./cases.ts";
+import { cases as phaseI } from "./cases.ts";
 import { instrument, Lab, prepare } from "./harness.ts";
 
 // Deliberately independent of registration. Update when changing the required cases.
-const required = [10, 225, 9, 2, 4, 12, 3, 6, 2, 14, 9, 4, 33, 1, 3];
+const phaseICounts = [10, 225, 9, 2, 4, 12, 3, 6, 2, 14, 9, 4, 33, 1, 3];
+const phaseIICounts = [4, 3, 2, 3, 6, 7];
 
 async function audit() {
-	if (process.argv.length !== 3 || process.argv[2] !== "phase-i") {
-		console.error("Usage: npm run audit -- phase-i");
+	const phase = process.argv[2];
+	if (process.argv.length !== 3 || (phase !== "phase-i" && phase !== "phase-ii")) {
+		console.error("Usage: npm run audit -- phase-i | phase-ii");
 		return 1;
 	}
+	const first = phase === "phase-i";
+	const prefix = first ? "I." : "II.";
+	const cases = first ? phaseI : (await import("./phase-ii.ts")).cases;
+	const required = first ? phaseICounts : phaseIICounts;
 	let failed = false;
 	for (const [i, count] of required.entries()) {
 		const labels = cases.filter((c) => c.id === i + 1).map((c) => c.label);
-		console.log("I." + (i + 1) + " (" + labels.length + ") " + labels.join(" | "));
+		console.log(prefix + (i + 1) + " (" + labels.length + ") " + labels.join(" | "));
 		if (labels.length !== count || new Set(labels).size !== count) {
-			console.error("FAIL I." + (i + 1) + " missing, unexpected or duplicate cases");
+			console.error("FAIL " + prefix + (i + 1) + " missing, unexpected or duplicate cases");
 			failed = true;
 		}
 	}
@@ -29,8 +35,8 @@ async function audit() {
 	let passed = 0;
 	for (const [i, count] of required.entries()) {
 		const id = i + 1;
-		if (id !== 14 && !existsSync(cli)) {
-			console.error("FAIL I." + id + " missing dist/cli.js (" + count + " required cases blocked)");
+		if (!(first && id === 14) && !existsSync(cli)) {
+			console.error("FAIL " + prefix + id + " missing dist/cli.js (" + count + " required cases blocked)");
 			continue;
 		}
 		for (const c of cases.filter((c) => c.id === id)) {
@@ -38,10 +44,10 @@ async function audit() {
 				const before = lab.verified;
 				await c.run(lab, build);
 				if (lab.verified === before) throw new Error("Required case skipped");
-				console.log("PASS I." + id, c.label);
+				console.log("PASS " + prefix + id, c.label);
 				passed++;
 			} catch (error) {
-				console.error("FAIL I." + id, c.label, error);
+				console.error("FAIL " + prefix + id, c.label, error);
 			}
 		}
 	}

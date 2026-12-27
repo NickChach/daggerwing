@@ -1,7 +1,8 @@
-# Phase I acceptance tests
+# Acceptance tests
 
-Run `npm run audit -- phase-i` from the repository root. This is separate from the
-Vitest environment checks. The audit builds in a temporary directory, prints the
+Run `npm run audit -- phase-i` and `npm run audit -- phase-ii` from the repository
+root. Phase II requires both audits to pass. Each runs separately from Vitest,
+builds in a temporary directory, prints the
 required cases by whitepaper ID and exits nonzero for missing, skipped or failed
 cases. Keep the independent counts in `audit.ts` in sync with intentional changes.
 
@@ -35,3 +36,31 @@ and unpaired surrogates. These checks need the original text. Semantic validatio
 must resolve references, enforce unique constraint IDs and check endpoint compatibility.
 Ownership, required classifications, selector matches and entry-point readiness need
 the implementation inventory. The editor schema cannot establish these facts.
+
+## Phase II conformance
+
+`phase-ii.ts` covers II.1 through II.6. It supplies TypeScript projects and
+hand-labelled decisions, source positions and cycle witnesses. The CLI runs
+the installed Metalmark executable. II.2 and II.4 also replay a real graph
+with its nodes, edges and evidence reversed. II.3 writes a declaration for the
+Electron binding inside the disposable project so the compiler can resolve
+the IPC example without installing Electron. II.6 simulates malformed output
+and analyser failure.
+
+Sections 6, 7 and 9 describe the decisions, example finding and exit codes.
+The following details are provisional test conventions for the parts of
+`-check` the whitepaper leaves open. See `conformance.ts` for the assertions.
+
+- `-check [-strict]` writes JSON. A completed check adds `project`, `results`
+  and `findings` to the common report fields. A check stopped before evaluation
+  omits both arrays.
+- Each result has `constraint`, `status`, `severity` and `coverage` (`complete`
+  or `partial`). Relevant unresolved sites appear in that result's `unresolved`
+  array, including the enclosing declaration ID in `from` when available.
+- Results and findings are ordered by constraint ID. Direct findings follow
+  the Section 7 example with one-based columns. Cycle findings have sorted
+  `members`, directed `edges` ordered by component pair and a closed `witness`.
+  Each edge or witness step has `from`, `to` and an `evidence` array.
+- Appending `-human` prints text to stdout with each rule's ID, severity and
+  outcome on one line and source locations in `file:line:column` form. The
+  audit compares both renderings in the same project with the same exit code.

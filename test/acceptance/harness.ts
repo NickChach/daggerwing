@@ -176,7 +176,7 @@ export function issue(r: Row, code: string, stage: string, severity = "error", c
 export function graph(sourceFiles: string[], extra: Row = {}) {
 	return { sourceFiles, nodes: [], edges: [], unresolved: [], parameterSignatures: [], ...extra };
 }
-type Options = {
+export type Options = {
 	args?: string[];
 	code?: number;
 	files?: Record<string, unknown>;
@@ -197,7 +197,7 @@ export class Lab {
 		this.base = base;
 		this.cli = cli;
 	}
-	run(policy: unknown, opts: Options = {}) {
+	invoke(policy: unknown, opts: Options) {
 		const dir = join(this.base, String(opts.again ? this.count : ++this.count));
 		const cwd = join(dir, "project");
 		const log = join(dir, opts.again ? "repeat" : "log");
@@ -210,7 +210,9 @@ export class Lab {
 		const args = opts.args ?? ["-validate"];
 		const command = opts.command === undefined ? (args[0]?.slice(1) ?? null) : opts.command;
 		const code = opts.code ?? 0;
-		const inspect = command === "inspect" && ((code !== 2 && code !== 4) || opts.response !== undefined);
+		const analyse =
+			(command === "inspect" || command === "check") &&
+			((code !== 2 && code !== 4) || opts.response !== undefined);
 		const project = opts.project ?? "tsconfig.json";
 		if (opts.response !== undefined) {
 			put(
@@ -218,7 +220,7 @@ export class Lab {
 				typeof opts.response === "string" ? opts.response : { configPath: join(cwd, project), ...opts.response },
 			);
 		}
-		if (inspect && !existsSync(join(cwd, project))) put(join(cwd, project), config);
+		if (analyse && !existsSync(join(cwd, project))) put(join(cwd, project), config);
 		const before = snapshot(cwd);
 		const child = spawnSync(process.execPath, [this.cli, ...args], {
 			cwd,
@@ -238,10 +240,10 @@ export class Lab {
 		assert.ok(!child.stdout.includes("child stderr sentinel"), "child stderr leaked to stdout");
 		assert.deepEqual(snapshot(cwd), before, "project changed");
 		assert.equal(child.status, code, child.stderr.toString().slice(-800) + " " + child.stdout.toString().slice(0, 600));
-		const r = verify(child.stdout, code, command, inspect && code !== 4);
 		const calls = join(log, "calls");
-		if (!inspect) assert.ok(!existsSync(calls), "unexpected Metalmark invocation");
+		if (!analyse) assert.ok(!existsSync(calls), "unexpected Metalmark invocation");
 		else {
+			assert.ok(existsSync(calls), "expected Metalmark invocation, received " + child.stdout.toString().slice(0, 600));
 			const call = read(calls); // Multiple invocations are not one JSON object.
 			const args = call.args;
 			const i = args.indexOf("-project");
@@ -249,10 +251,15 @@ export class Lab {
 			assert.equal(resolve(call.cwd, args[i + 1]), join(cwd, project));
 			args.splice(i, 2);
 			assert.deepEqual(args.sort(), ["-graph", "-include-unresolved"]);
-			if (code !== 4) assert.equal(r.project, project);
 		}
+		return { stdout: child.stdout, raw: join(log, "raw"), cwd, code, command, project, completed: analyse && code !== 4 };
+	}
+	run(policy: unknown, opts: Options = {}) {
+		const { stdout, raw, cwd, code, command, project, completed } = this.invoke(policy, opts);
+		const r = verify(stdout, code, command, completed);
+		if (completed) assert.equal(r.project, project);
 		this.verified++;
-		return { r, stdout: child.stdout, raw: join(log, "raw"), cwd };
+		return { r, stdout, raw, cwd };
 	}
 	inspect(policy: unknown, response: Row | undefined, code = 0, strict = false, options: Options = {}) {
 		return this.run(policy, { args: strict ? ["-inspect", "-strict"] : ["-inspect"], response, code, ...options }).r;
