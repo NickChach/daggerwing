@@ -59,9 +59,12 @@ const graph = z
 		diagnostics: z.array(diagnostic).optional(),
 	})
 	.refine((g) => {
-		// Resolved external file targets and fallback paths can be outside
-		// the inventory. Declarations and handlers must belong to a source.
+		// Metalmark also analyses standalone MDX documents. Their file nodes
+		// establish evidence origins without extending the compiler inventory.
 		const files = new Set(g.sourceFiles);
+		for (const n of g.nodes) {
+			if (n.kind === "file" && n.file?.endsWith(".mdx")) files.add(n.file);
+		}
 		if (g.nodes.some((n) => n.kind !== "file" && n.file !== undefined && !files.has(n.file))) return false;
 		const nodes = new Map(g.nodes.map((n) => [n.id, n]));
 		if (nodes.size !== g.nodes.length) return false;

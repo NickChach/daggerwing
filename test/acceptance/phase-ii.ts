@@ -250,6 +250,36 @@ const pair = {
 };
 const pairPolicy = { version: 1, components: commerce.components, constraints: [cycles] };
 
+check(2, "standalone MDX cannot suppress a TypeScript violation", (lab) => {
+	const policy = { ...pairPolicy, scope: { include: ["src/**/*.ts"] }, constraints: [
+		{ ...imports, id: "blocked", from: orders, to: payments },
+	] };
+	const files = {
+		[create]: 'import "../payments/refund";',
+		[refund]: "export default function B() {}",
+		"src/docs/guide.mdx": 'import B from "../payments/refund"\n\n<B />',
+	};
+	const { raw } = evaluate(lab, policy, { files, strict: true, code: 1 }, { blocked: [site(create, 1, 8)] });
+	assert.ok(read(raw).edges.some((e: Row) => e.kind === "RENDERS" && e.evidence[0].file === "src/docs/guide.mdx"));
+});
+
+const unassignedPolicy = { ...pairPolicy, scope: { unassigned: "ignore" } };
+const shared = "src/shared.ts";
+const idle = { [create]: "export {};", [refund]: "export {};" };
+check(5, "unassigned sink cannot close a cycle", (lab) => {
+	const files = { ...idle, [create]: 'import "../shared";', [shared]: "export {};" };
+	evaluate(lab, unassignedPolicy, { files, strict: true }, { cycles: "satisfied" });
+});
+const dynamic = { ...idle, [shared]: "export function load(s: string) { return import(s); }" };
+check(5, "lone computed import from an unassigned file", (lab) => {
+	evaluate(lab, unassignedPolicy, { files: dynamic, strict: true }, { cycles: "satisfied" });
+});
+check(5, "unassigned computed import can close a cycle", (lab) => {
+	const files = { ...dynamic, [create]: 'import "../shared";' };
+	const { r } = evaluate(lab, unassignedPolicy, { files, strict: true, code: 3 }, { cycles: "indeterminate" });
+	gap(r, "cycles", { file: shared, reason: "computed-specifier", from: "function:src/shared.ts#load" });
+});
+
 function step(from: string, to: string, file: string, line = 1) {
 	return { from, to, evidence: [{ file, line, column: 8 }] };
 }

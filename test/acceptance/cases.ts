@@ -713,6 +713,19 @@ check(2, "exact numeric version before rounding", (l) => {
 });
 const position = { file, line: 1, column: 1 };
 const fileNode = { id: "file:" + file, kind: "file", file, name: file };
+check(6, "standalone MDX evidence stays outside the compiler inventory", (l) => {
+	const doc = "src/guide.mdx";
+	const files = {
+		[file]: "export default function B() {}",
+		[doc]: 'import B from "./empty"\n\nexport const load = (name) => import(name)\n\n<B />',
+	};
+	const { r, raw } = l.run(minimal, { files, args: ["-inspect", "-strict"] });
+	const graph = read(raw);
+	assert.ok(graph.edges.some((e: Row) => e.kind === "IMPORTS" && e.evidence[0].file === doc));
+	assert.ok(graph.unresolved.some((s: Row) => s.file === doc));
+	assert.deepEqual(graph.sourceFiles, [file]);
+	assert.deepEqual(r.files.map((f: Row) => f.file), [file]);
+});
 const external = { id: "external", kind: "file", file: "vendor/lib.ts", name: "lib.ts" };
 const call = { ...position, kind: "CALLS", endLine: 1, endColumn: 4, reason: "no-local-target" };
 const caller = { ...position, kind: "function", id: "caller", name: "run" };

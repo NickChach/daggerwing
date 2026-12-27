@@ -45,6 +45,26 @@ test("unresolved imports can close only possible cycles and never create confirm
 	expect(possible.results[0].unresolved).toEqual(unresolved);
 });
 
+test("the same unassigned file cannot supply both directions of a component cycle", () => {
+	const owners = { ...components, c: { include: ["future/**"] } };
+	const incoming = [edge("a.ts", "c.ts"), edge("b.ts", "c.ts")];
+	const open = check([cycle], { edges: incoming }, owners);
+	expect(open.results[0]).toMatchObject({ status: "satisfied", coverage: "complete" });
+	const possible = check([cycle], { edges: [...incoming, edge("c.ts", "a.ts")] }, owners);
+	expect(possible.results[0]).toMatchObject({ status: "indeterminate", coverage: "partial" });
+	expect(possible.findings).toEqual([]);
+});
+
+test("a cycle through two unassigned files requires separate return evidence", () => {
+	const owners = { ...components, b: { include: ["future/b/**"] }, c: { include: ["future/c/**"] } };
+	const forward = edge("b.ts", "c.ts");
+	const open = check([cycle], { edges: [forward] }, owners);
+	expect(open.results[0].coverage).toBe("complete");
+	const possible = check([cycle], { edges: [forward, edge("c.ts", "b.ts")] }, owners);
+	expect(possible.results[0].status).toBe("indeterminate");
+	expect(possible.findings).toEqual([]);
+});
+
 test("witness picks a shorter path before a lexicographically earlier path", () => {
 	const edges = [edge("a.ts", "b.ts"), edge("b.ts", "c.ts"), edge("c.ts", "a.ts"), edge("a.ts", "c.ts")];
 	const r = check([cycle], { edges });

@@ -78,12 +78,63 @@ function witness(start: string, edges: ComponentEdge[]) {
 	return path;
 }
 
+// Keep each unassigned file distinct until testing a possible cycle.
+type Vertex = string | Ownership;
+type PossibleEdge = { from: Vertex; to: Vertex };
+
+function usable(owner: Ownership) {
+	return owner.state === "assigned" || owner.state === "unassigned";
+}
+
+function vertex(owner: Ownership): Vertex {
+	return owner.state === "assigned" ? owner.candidates[0] : owner;
+}
+
+function canClose(edge: PossibleEdge, selected: Set<string>, graph: Adjacency, uncertain: PossibleEdge[]) {
+	const sources = typeof edge.from === "string" ? [edge.from] : selected;
+	const targets = typeof edge.to === "string" ? [edge.to] : selected;
+	for (const from of sources) {
+		for (const to of targets) {
+			if (from === to) continue;
+			// Fix both endpoints for the whole return path. A different free
+			// source can start the path at 'to', and a free target can end it
+			// at 'from'. This skips unnecessary intermediate steps.
+			const fixed = (v: Vertex) => typeof v === "string" ? v :
+				v === edge.from ? from : v === edge.to ? to : undefined;
+			const extra: Adjacency = new Map();
+			const starts: [string, Vertex][] = [[to, to]];
+			const ends = new Map<string, Set<Vertex>>();
+			for (const other of uncertain) {
+				const a = fixed(other.from), b = fixed(other.to);
+				if (a === undefined && b === undefined) return true;
+				if (a === undefined) starts.push([b!, other.from]);
+				else if (b === undefined) {
+					if (!ends.has(a)) ends.set(a, new Set());
+					ends.get(a)!.add(other.to);
+				} else link(extra, a, b);
+			}
+			for (const [start, used] of starts) {
+				const reached = new Set([start]);
+				for (const id of reached) {
+					if (id === from) return true;
+					// The same free file cannot supply both ends with different owners.
+					for (const end of ends.get(id) ?? []) if (end !== used) return true;
+					for (const next of graph.get(id) ?? []) reached.add(next);
+					for (const next of extra.get(id) ?? []) reached.add(next);
+				}
+			}
+		}
+	}
+	return false;
+}
+
 export function cycles(rule: Extract<Constraint, { type: "acyclic" }>, policy: Policy, index: EvidenceIndex) {
 	const { bindings } = index;
 	const selected = new Set(rule.components ?? Object.keys(policy.components));
 	const active = [...selected].filter((id) => bindings.members.get(id)!.length);
 	const { matches } = relationships(rule);
 	const confirmed: Adjacency = new Map();
+	const uncertain: PossibleEdge[] = [];
 	const edges = new Map<string, Map<string, ComponentEdge>>();
 	const eligible = (owner: Ownership) => !owner.candidates.length || owner.candidates.some((id) => selected.has(id));
 	let partial = selected.size > 1 && (index.gaps.unbounded ||
@@ -92,8 +143,13 @@ export function cycles(rule: Extract<Constraint, { type: "acyclic" }>, policy: P
 		if (!matches(occurrence.kind, occurrence.site.import?.kind)) continue;
 		const a = occurrence.source.record!.ownership!, b = occurrence.target.record?.ownership;
 		if (!b || a === b || !eligible(a) || !eligible(b)) continue;
-		if (a.state !== "assigned" || b.state !== "assigned") {
+		if (!usable(a) || !usable(b)) {
+			// Disputed bindings remain separate from the possible projection.
 			if (selected.size > 1) partial = true;
+			continue;
+		}
+		if (a.state === "unassigned" || b.state === "unassigned") {
+			uncertain.push({ from: vertex(a), to: vertex(b) });
 			continue;
 		}
 		const from = a.candidates[0], to = b.candidates[0];
@@ -113,46 +169,68 @@ export function cycles(rule: Extract<Constraint, { type: "acyclic" }>, policy: P
 	});
 
 	// Only the second projection may include unresolved destinations.
-	const callable = new Set<string>();
+	const coverage = cycleCoverage(index, matches, eligible, selected, confirmed, uncertain);
+	return { violations, unresolved: coverage.unresolved, partial: partial || coverage.partial, applicable: active.length >= 2 };
+}
+
+function cycleCoverage(
+	index: EvidenceIndex,
+	matches: ReturnType<typeof relationships>["matches"],
+	eligible: (owner: Ownership) => boolean,
+	selected: Set<string>,
+	confirmed: Adjacency,
+	uncertain: PossibleEdge[],
+) {
+	if (selected.size < 2 || (!uncertain.length && !index.unresolved.length)) return { partial: false, unresolved: [] };
+	let partial = false;
+	const possible: Adjacency = new Map();
+	for (const [from, targets] of confirmed) possible.set(from, new Set(targets));
+	const files = new Set<Vertex>();
+	const callable = new Set<Vertex>();
 	for (const element of index.elements) {
 		const owner = element.record?.ownership;
-		if (owner?.state === "assigned" && selected.has(owner.candidates[0]) && canReceive(element.kind, "CALLS")) {
-			callable.add(owner.candidates[0]);
-		}
+		if (!owner || !eligible(owner) || !usable(owner)) continue;
+		if (element.kind === "file") files.add(vertex(owner));
+		if (canReceive(element.kind, "CALLS")) callable.add(vertex(owner));
 	}
-	const unknown = new Map<string, { imports: Unresolved[]; calls: Unresolved[] }>();
+	const unknown = new Map<Vertex, Map<string, { sites: Unresolved[]; edges: PossibleEdge[] }>>();
 	for (const { source, site } of index.unresolved) {
 		if (site.reason === "unknown-package" || !matches(site.kind, site.kind === "IMPORTS" ? site.importKind : undefined)) continue;
 		const owner = source.record!.ownership!;
-		if (!eligible(owner) || selected.size < 2) continue;
-		if (owner.state !== "assigned") {
+		if (!eligible(owner)) continue;
+		if (!usable(owner)) {
 			partial = true;
 			continue;
 		}
-		const from = owner.candidates[0];
-		if (!unknown.has(from)) unknown.set(from, { imports: [], calls: [] });
-		const sites = unknown.get(from)!;
-		if (site.kind === "IMPORTS") sites.imports.push(site);
-		else sites.calls.push(site);
-	}
-	const unresolved: Unresolved[] = [];
-	if (unknown.size) {
-		const possible: Adjacency = new Map();
-		for (const [from, targets] of confirmed) possible.set(from, new Set(targets));
-		for (const [from, sites] of unknown) {
-			const targets = sites.imports.length ? active : callable;
-			for (const to of targets) if (to !== from) link(possible, from, to);
-		}
-		for (const group of groups(possible)) {
-			for (const id of group) {
-				const sites = unknown.get(id);
-				if (!sites) continue;
-				for (const site of sites.imports) unresolved.push(site);
-				if (group.some((to) => to !== id && callable.has(to))) {
-					for (const site of sites.calls) unresolved.push(site);
-				}
+		const from = vertex(owner);
+		if (!unknown.has(from)) unknown.set(from, new Map());
+		const byKind = unknown.get(from)!;
+		if (!byKind.has(site.kind)) {
+			const edges: PossibleEdge[] = [];
+			for (const to of site.kind === "IMPORTS" ? files : callable) {
+				if (to === from) continue;
+				const edge = { from, to };
+				edges.push(edge);
+				if (typeof from === "string" && typeof to === "string") link(possible, from, to);
+				else uncertain.push(edge);
 			}
+			byKind.set(site.kind, { sites: [], edges });
+		}
+		byKind.get(site.kind)!.sites.push(site);
+	}
+	const groupOf = new Map<string, string>();
+	for (const group of groups(possible)) for (const id of group) groupOf.set(id, group[0]);
+	const relevant = (edge: PossibleEdge) => {
+		const { from, to } = edge;
+		if (typeof from === "string" && typeof to === "string" && groupOf.has(from) && groupOf.get(from) === groupOf.get(to)) return true;
+		return uncertain.length > 0 && canClose(edge, selected, possible, uncertain);
+	};
+	if (uncertain.some(relevant)) partial = true;
+	const unresolved: Unresolved[] = [];
+	for (const byKind of unknown.values()) {
+		for (const { sites, edges } of byKind.values()) {
+			if (edges.some(relevant)) unresolved.push(...sites);
 		}
 	}
-	return { violations, unresolved, partial: partial || unresolved.length > 0, applicable: active.length >= 2 };
+	return { unresolved, partial: partial || unresolved.length > 0 };
 }
