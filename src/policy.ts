@@ -2,8 +2,8 @@ import type { Diagnostic } from "./model.ts";
 import { parseDocument, structure } from "./policy/document.ts";
 import { semantics } from "./policy/semantics.ts";
 
-export { alternatives, policySchema, type Policy, type Selector } from "./policy/schema.ts";
-export { declaration } from "./policy/semantics.ts";
+export { alternatives, policySchema, type Policy, type Selector, type Constraint } from "./policy/schema.ts";
+export { declaration, defaultRelationships, canOriginate, canReceive } from "./policy/semantics.ts";
 
 export function validate(bytes: Buffer, diagnostics: Diagnostic[]) {
 	const raw = parseDocument(bytes, diagnostics);

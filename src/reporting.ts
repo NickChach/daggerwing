@@ -1,3 +1,4 @@
+import { checkFields, humanReport } from "./reporting/conformance.ts";
 import {
 	compare,
 	ordered,
@@ -5,6 +6,7 @@ import {
 	type Classification,
 	type Command,
 	type Diagnostic,
+	type Evaluation,
 	type FileRecord,
 	type MappingResult,
 	type Ownership,
@@ -87,13 +89,18 @@ export function formatReport(
 	version: number | null,
 	diagnostics: Diagnostic[],
 	result?: MappingResult,
+	evaluations?: Evaluation[],
+	human = false,
 ) {
+	const issues = diagnostics.map(diagnosticRecord).sort(diagnosticOrder);
+	const report = result && evaluations ? checkFields(result.project, evaluations) : undefined;
+	if (human) return humanReport(status, issues, report);
 	return JSON.stringify({
 		command,
 		reportVersion: 1,
 		status,
 		specification: { path: "daggerwing.json", version },
-		...(result && inspectionFields(result)),
-		diagnostics: diagnostics.map(diagnosticRecord).sort(diagnosticOrder),
+		...(report ?? (result && inspectionFields(result))),
+		diagnostics: issues,
 	});
 }

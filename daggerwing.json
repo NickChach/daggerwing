@@ -14,8 +14,12 @@
 			"include": ["src/cli.ts", "src/cli/**", "src/node.d.ts"]
 		},
 		"application": {
-			"description": "Coordinate validation and inspection, request analysis only after validation succeeds and pass operation results to Reporting. Return the formatted report and operation status to the CLI.",
+			"description": "Coordinate validation, inspection and conformance, request analysis only after validation succeeds and pass operation results to Reporting. Return the formatted report and operation status to the CLI.",
 			"include": ["src/application.ts", "src/application/**"]
+		},
+		"conformance": {
+			"description": "Evaluate constraints against mapped evidence, identify component cycles and retain counterexamples and relevant uncertainty.",
+			"include": ["src/conformance.ts", "src/conformance/**"]
 		},
 		"reporting": {
 			"description": "Own Daggerwing's independently versioned report contract and output structure. Construct and format reports in memory, organising findings, evidence, diagnostics and coverage for presentation.",
@@ -40,6 +44,7 @@
 	},
 	"interfaces": {
 		"commands": { "component": "application", "entryPoints": ["src/application.ts"] },
+		"evaluation": { "component": "conformance", "entryPoints": ["src/conformance.ts"] },
 		"reports": { "component": "reporting", "entryPoints": ["src/reporting.ts"] },
 		"specification": { "component": "policy", "entryPoints": ["src/policy.ts"] },
 		"analysis": { "component": "metalmark", "entryPoints": ["src/metalmark.ts"] },
@@ -65,8 +70,15 @@
 			"type": "allow-only",
 			"scope": "cross-component",
 			"from": { "component": "application" },
-			"to": { "component": ["policy", "mapping", "model", "reporting"] },
+			"to": { "component": ["policy", "mapping", "model", "conformance", "reporting"] },
 			"rationale": "The caller supplies the analysis function so workflows can run against recorded evidence. The application passes the results to Reporting for presentation."
+		},
+		{
+			"id": "conformance-inputs",
+			"type": "allow-only",
+			"scope": "cross-component",
+			"from": { "component": "conformance" },
+			"to": { "component": ["policy", "mapping", "model"] }
 		},
 		{
 			"id": "reporting-inputs",
@@ -102,7 +114,7 @@
 			"id": "in-memory-processing",
 			"type": "forbid",
 			"scope": "external",
-			"from": { "component": ["application", "model", "reporting"] },
+			"from": { "component": ["application", "model", "reporting", "conformance"] },
 			"to": { "all": true },
 			"relationships": ["IMPORTS"]
 		},
@@ -140,6 +152,7 @@
 			"relationships": ["IMPORTS"]
 		},
 		{ "id": "command-entry", "type": "access-through", "from": { "all": true }, "interface": "commands" },
+		{ "id": "evaluation-entry", "type": "access-through", "from": { "all": true }, "interface": "evaluation" },
 		{ "id": "reporting-entry", "type": "access-through", "from": { "all": true }, "interface": "reports" },
 		{ "id": "policy-entry", "type": "access-through", "from": { "all": true }, "interface": "specification" },
 		{ "id": "analysis-entry", "type": "access-through", "from": { "all": true }, "interface": "analysis" },

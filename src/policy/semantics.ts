@@ -1,7 +1,7 @@
 import { alternatives, type Selector, type Policy, type Constraint } from "./schema.ts";
 import { declarations, ordered, type Diagnostic, type Kind, type Relationship } from "../model.ts";
 
-const defaultRelationships = [
+export const defaultRelationships = [
 	"IMPORTS",
 	"CALLS",
 	"TYPE_DEPENDS_ON",
@@ -42,6 +42,12 @@ const endpoints: Record<Relationship, EndpointGroup[]> = {
 		[["ipc-handler"], callable],
 	],
 };
+export function canOriginate(kind: Kind, relationship: Relationship) {
+	return endpoints[relationship].some(([sources]) => sources.includes(kind));
+}
+export function canReceive(kind: Kind, relationship: Relationship) {
+	return endpoints[relationship].some(([, targets]) => targets.includes(kind));
+}
 function possible(selector: Selector, k: Kind) {
 	if ("all" in selector) return true;
 	if (selector.kind && !alternatives(selector.kind).includes(k)) return false;

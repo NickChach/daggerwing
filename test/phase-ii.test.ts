@@ -1,0 +1,127 @@
+import { expect, test } from "vitest";
+import { run } from "../src/application.ts";
+import type { Graph } from "../src/model.ts";
+
+const all = { all: true };
+const imports = { type: "forbid", from: all, to: all, relationships: ["IMPORTS"] };
+const cycle = { id: "cycles", type: "acyclic" };
+const components = { a: { include: ["a.ts"] }, b: { include: ["b.ts"] }, c: { include: ["c.ts"] } };
+const files = ["a.ts", "b.ts", "c.ts"];
+const graph: Graph = {
+	configPath: "tsconfig.json",
+	sourceFiles: files,
+	nodes: files.map((file) => ({ id: file, file, name: file, kind: "file" })),
+	edges: [],
+	unresolved: [],
+};
+function check(constraints: unknown[], data: Partial<Graph>, owners = components) {
+	const bytes = Buffer.from(JSON.stringify({ version: 1, components: owners, constraints }));
+	const { output } = run({
+		command: "check", root: "/project", strict: true, bytes,
+		analyse: () => ({ ...graph, ...data }),
+	});
+	const report = JSON.parse(output);
+	expect(report.command).toBe("check");
+	expect(report.results).toHaveLength(constraints.length);
+	return report;
+}
+function edge(from: string, to: string, line = 1): Graph["edges"][number] {
+	return {
+		from, to, kind: "IMPORTS",
+		evidence: [{ file: from, line, column: 8, import: { kind: "side-effect", resolution: "typescript", specifier: to } }],
+	};
+}
+const computed = {
+	kind: "IMPORTS", file: "a.ts", line: 2, column: 3, importKind: "dynamic", reason: "computed-specifier",
+} as const;
+
+test("unresolved imports can close only possible cycles and never create confirmed findings", () => {
+	const unresolved = [computed];
+	const open = check([cycle], { unresolved, edges: [edge("a.ts", "b.ts")] });
+	expect(open.status).toBe("success");
+	const possible = check([cycle], { unresolved, edges: [edge("b.ts", "a.ts")] });
+	expect(possible.status).toBe("indeterminate");
+	expect(possible.findings).toEqual([]);
+	expect(possible.results[0].unresolved).toEqual(unresolved);
+});
+
+test("witness picks a shorter path before a lexicographically earlier path", () => {
+	const edges = [edge("a.ts", "b.ts"), edge("b.ts", "c.ts"), edge("c.ts", "a.ts"), edge("a.ts", "c.ts")];
+	const r = check([cycle], { edges });
+	expect(r.findings).toHaveLength(1);
+	expect(r.findings[0].witness).toMatchObject([{ from: "a", to: "c" }, { from: "c", to: "a" }]);
+});
+
+test("an unknown package identity affects only restrictions that can reject a package", () => {
+	const r = check([
+		{ ...imports, id: "external", scope: "external", type: "allow-only", to: { package: "zod" } },
+		{ ...imports, id: "internal", scope: "internal" },
+		{ ...imports, id: "local", to: { file: "b.ts" } },
+	], { unresolved: [{ ...computed, reason: "unknown-package" }] });
+	expect(r.results).toMatchObject([
+		{ status: "indeterminate" }, { status: "satisfied" }, { status: "satisfied" },
+	]);
+});
+
+test("an allowlist covering every other declared owner cannot reject a computed cross-component import", () => {
+	const rule = { ...imports, id: "allowed", scope: "cross-component", type: "allow-only", to: { component: ["b", "c"] } };
+	const r = check([rule], { unresolved: [computed] });
+	expect(r.status).toBe("success");
+	expect(r.results[0].status).toBe("satisfied");
+});
+
+test("a missing mapped region affects its own component while retaining the analyser diagnostic", () => {
+	const diagnostic = { code: "MISSING_SOURCE_MAPPING", severity: "warning", file: "a.ts", message: "Missing region" } as const;
+	const r = check(["a", "b"].map((id) => ({ ...imports, id, from: { component: id } })), { diagnostics: [diagnostic] });
+	expect(r.status).toBe("indeterminate");
+	expect(r.results).toMatchObject([{ status: "indeterminate" }, { status: "satisfied" }]);
+	expect(r.diagnostics[0].origin).toEqual(diagnostic);
+});
+
+test("one disputed file cannot be its own cross-component destination", () => {
+	const owners = { ...components, b: { include: ["a.ts", "b.ts"] } };
+	const rule = { ...imports, id: "cross", scope: "cross-component" };
+	const r = check([rule], { edges: [edge("a.ts", "a.ts")] }, owners);
+	expect(r.status).toBe("failed");
+	expect(r.results[0].status).toBe("satisfied");
+	expect(r.findings).toEqual([]);
+});
+
+test("nested projects rebase evidence locations without rewriting endpoint IDs", () => {
+	const file = "../a.ts";
+	const r = check([{ ...imports, id: "direct" }], {
+		configPath: "config/tsconfig.json", sourceFiles: [file],
+		nodes: [{ id: file, file, name: file, kind: "file" }], edges: [edge(file, file)],
+	});
+	expect(r.findings[0]).toMatchObject({ source: { id: file, file: "a.ts" }, evidence: [{ file: "a.ts" }] });
+});
+
+test("an unresolved callback can close a component cycle only through a callable destination", () => {
+	const unresolved = [{
+		kind: "CALLS", reason: "no-local-target", file: "a.ts", line: 2, column: 1, endLine: 2, endColumn: 4,
+	}] as const;
+	const data = { edges: [edge("b.ts", "a.ts")], unresolved: [...unresolved] };
+	expect(check([cycle], data).status).toBe("success");
+	const nodes = [...graph.nodes, { id: "run", name: "run", kind: "function" as const, file: "b.ts" }];
+	const possible = check([cycle], { ...data, nodes });
+	expect(possible.status).toBe("indeterminate");
+	expect(possible.findings).toEqual([]);
+});
+
+test("separate cyclic groups each have a witness and exclude the one-way link between them", () => {
+	const owners = { ...components, d: { include: ["d.ts"] } };
+	const edges = [
+		edge("a.ts", "b.ts"), edge("b.ts", "a.ts"), edge("b.ts", "c.ts"),
+		edge("c.ts", "d.ts"), edge("d.ts", "c.ts"),
+	];
+	const r = check([cycle], {
+		sourceFiles: [...files, "d.ts"],
+		nodes: [...graph.nodes, { id: "d.ts", file: "d.ts", name: "d.ts", kind: "file" }],
+		edges,
+	}, owners);
+	expect(r.findings).toMatchObject([
+		{ members: ["a", "b"], witness: [{ from: "a", to: "b" }, { from: "b", to: "a" }] },
+		{ members: ["c", "d"], witness: [{ from: "c", to: "d" }, { from: "d", to: "c" }] },
+	]);
+	for (const finding of r.findings) expect(finding.edges).toHaveLength(2);
+});

@@ -10,7 +10,7 @@ export function agreement(binding: Ownership | Classification, ids: string[]): b
 }
 
 type Element = { unverified?: boolean; kind: Kind; name?: string; record?: FileRecord; path?: string };
-function evaluate(s: Selector, e: Element): boolean | undefined {
+export function evaluate(s: Selector, e: Element): boolean | undefined {
 	if ("all" in s) return true;
 	const { kind, name, record, path } = e;
 	if (s.kind && !alternatives(s.kind).includes(kind)) return false;

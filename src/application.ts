@@ -1,24 +1,26 @@
+import { check } from "./conformance.ts";
 import { inspect, normal } from "./mapping.ts";
-import type { Command, Diagnostic, Graph, MappingResult, Status } from "./model.ts";
+import type { Command, Diagnostic, Evaluation, Graph, MappingResult, Status } from "./model.ts";
 import { validate } from "./policy.ts";
 import { formatReport } from "./reporting.ts";
 
-type Invocation =
+type Invocation = (
 	| { command: Command | null; error: Diagnostic }
 	| { command: "validate"; bytes: Buffer }
 	| {
-			command: "inspect";
+			command: "inspect" | "check";
 			bytes: Buffer;
 			root: string;
 			strict: boolean;
 			analyse: (project: string, diagnostics: Diagnostic[]) => Graph | undefined;
-	  };
+	  }) & { human?: boolean };
 
 export function run(request: Invocation) {
 	const diagnostics: Diagnostic[] = [];
 	let version: number | null = null;
-	function finish(status: Status, result?: MappingResult) {
-		return { status, output: formatReport(request.command, status, version, diagnostics, result) };
+	function finish(status: Status, result?: MappingResult, evaluations?: Evaluation[]) {
+		const output = formatReport(request.command, status, version, diagnostics, result, evaluations, request.human);
+		return { status, output };
 	}
 	if ("error" in request) {
 		diagnostics.push(request.error);
@@ -35,9 +37,11 @@ export function run(request: Invocation) {
 		const graph = request.analyse(project, diagnostics);
 		if (!graph) return finish("operational-error");
 		const result = inspect(policy, request.root, project, graph, diagnostics);
-		const failed = diagnostics.some((d) => d.stage === "binding" && d.severity === "error");
-		const blocked = request.strict && diagnostics.some((d) => d.coverageGap);
-		return finish(failed ? "failed" : blocked ? "indeterminate" : "success", result);
+		const evaluations = request.command === "check" ? check(policy, request.root, graph, result) : undefined;
+		const failed = diagnostics.some((d) => d.stage === "binding" && d.severity === "error") ||
+			evaluations?.some((e) => e.status === "violated" && e.severity === "error");
+		const blocked = request.strict && (diagnostics.some((d) => d.coverageGap) || evaluations?.some((e) => e.partial));
+		return finish(failed ? "failed" : blocked ? "indeterminate" : "success", result, evaluations);
 	} catch (error) {
 		diagnostics.push({
 			stage: "analysis",

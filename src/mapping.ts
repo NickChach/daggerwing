@@ -4,7 +4,8 @@ import type { Classification, Diagnostic, FileRecord, Graph, MappingResult } fro
 import { included, matches, normal, rebase } from "./mapping/paths.ts";
 import { agreement, select } from "./mapping/selectors.ts";
 
-export { normal };
+export { normal, rebase, included } from "./mapping/paths.ts";
+export { evaluate, agreement } from "./mapping/selectors.ts";
 
 function scopeOf(file: string, scope: Policy["scope"]): FileRecord["scope"] {
 	if (file === ".." || file.startsWith("../")) return "outside-root";
@@ -117,6 +118,7 @@ function classify(p: Policy, files: FileRecord[], issues: Diagnostic[]) {
 	});
 }
 
+export type Bindings = MappingResult & { bySource: ReadonlyMap<string, FileRecord>; gaps: InventoryGaps };
 type InventoryGaps = { unbounded: boolean; missing: Set<string> };
 function interfaces(p: Policy, files: FileRecord[], gaps: InventoryGaps, issues: Diagnostic[]) {
 	const paths = new Map(files.map((f) => [f.file, f]));
@@ -195,7 +197,7 @@ export function inspect(
 	project: string,
 	g: Graph,
 	issues: Diagnostic[],
-): MappingResult {
+): Bindings {
 	if (!isAbsolute(root)) throw new Error("The architectural root must be absolute.");
 	const gaps: InventoryGaps = { unbounded: false, missing: new Set() };
 	for (const origin of g.diagnostics ?? []) {
@@ -270,6 +272,8 @@ export function inspect(
 	const classifications = classify(p, files, issues);
 	return {
 		project,
+		bySource,
+		gaps,
 		summary,
 		files,
 		members,

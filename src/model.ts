@@ -71,12 +71,20 @@ export type FileRecord = {
 	declarations: string[];
 };
 
-// Only the fields consumed by mapping. Metalmark validates the full evidence at the boundary.
+export type Location = { file: string; line: number; column: number };
+export type ImportKind = "runtime" | "type-only" | "side-effect" | "dynamic" | "require";
+export type Evidence = Location & { import?: { resolution: string; kind: ImportKind; specifier: string } };
+export type Unresolved = Location & { from?: string } & (
+	| { kind: "IMPORTS"; importKind: ImportKind; reason: string; specifier?: string }
+	| { kind: "CALLS"; reason: string; endLine: number; endColumn: number }
+);
+
 export type Graph = {
 	configPath: string;
 	sourceFiles: string[];
 	nodes: { id: string; kind: Kind; name: string; file?: string }[];
-	edges: { to: string; evidence: { import?: { resolution: string } }[] }[];
+	edges: { from: string; to: string; kind: Relationship; evidence: Evidence[] }[];
+	unresolved?: Unresolved[];
 	diagnostics?: {
 		code: string;
 		message: string;
@@ -101,5 +109,20 @@ export type MappingResult = {
 	selections: { constraint: string; side: "from" | "to"; matches: number; uncertain: number }[];
 };
 
-export type Command = "validate" | "inspect";
+export type Endpoint = { id: string; kind: Kind; name: string; path?: string; record?: FileRecord };
+export type Occurrence = { source: Endpoint; target: Endpoint; kind: Relationship; site: Evidence };
+export type ComponentEdge = { from: string; to: string; evidence: Occurrence[] };
+export type Cycle = { members: string[]; edges: ComponentEdge[]; witness: ComponentEdge[] };
+export type Evaluation = {
+	constraint: string;
+	severity: "warning" | "error";
+	status: "violated" | "indeterminate" | "not-applicable" | "satisfied";
+	partial: boolean;
+	unresolved: Unresolved[];
+	violations: (Occurrence | Cycle)[];
+	description?: string;
+	rationale?: string;
+};
+
+export type Command = "validate" | "inspect" | "check";
 export type Status = "success" | "failed" | "invalid-specification" | "indeterminate" | "operational-error";

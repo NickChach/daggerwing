@@ -27,6 +27,7 @@ provides the public entry points its consumers expect.
     - [Validate a policy](#validate-a-policy)
     - [Inspect a TypeScript project](#inspect-a-typescript-project)
     - [Check mapping coverage](#check-mapping-coverage)
+    - [Check architectural conformance](#check-architectural-conformance)
     - [Exit codes](#exit-codes)
 - [Troubleshooting](#troubleshooting)
 - [Development](#development)
@@ -39,16 +40,17 @@ provides the public entry points its consumers expect.
 - [Find missing or incorrectly owned entry points](#declare-public-interfaces).
 - [See which files, declarations and packages a rule selects](#select-sources-and-destinations).
 - [Fail a CI check when Daggerwing cannot establish mapping coverage](#check-mapping-coverage).
+- [Check dependencies, entry points and component cycles](#check-architectural-conformance) with source locations for each violation.
 
-**Phase I covers policy validation and architectural mapping.** For example, Daggerwing can confirm that Payments owns its public
-entry point. Checking whether Orders bypasses that entry point and calls the payment provider directly is planned for Phase II.
+For example, Orders can import the approved Payments entry point and still call the payment provider directly if someone redirects
+a re-export. Daggerwing checks the import and the resolved call independently.
 See the [technical whitepaper](whitepaper.md) for the architecture and roadmap.
 
 ## Requirements
 
 - Use **Linux** with **Node.js 26.x** starting with 26.15.1 (`>=26.15.1 <27`) and npm.
 - Keep npm optional dependencies enabled. The TypeScript compiler uses a native executable for your platform.
-- To inspect a project, install its dependencies and make sure its TypeScript configuration includes the files you want to check.
+- To inspect or check a project, install its dependencies and make sure its TypeScript configuration includes the files you want to check.
 
 ## Build from source
 
@@ -71,10 +73,11 @@ Try the bundled [Commerce project](test/acceptance/commerce) from the Daggerwing
 cd test/acceptance/commerce
 "$DAGGERWING" -validate
 "$DAGGERWING" -inspect -strict
+"$DAGGERWING" -check -human
 ```
 
-The first command checks the [Commerce policy](#complete-commerce-policy). The second checks it against the source files.
-Both should exit with code 0. Look for these results in the inspection report.
+The first command validates the [Commerce policy](#complete-commerce-policy). The second maps the source files.
+The third reports all four constraints as satisfied. All three commands should exit with code 0. Look for these results in the inspection report.
 
 | Question | Where to look | Expected result |
 | --- | --- | --- |
@@ -265,7 +268,7 @@ cannot establish readiness, the result is `undetermined`.
 
 ### Define constraints
 
-A constraint describes a dependency rule. Daggerwing currently validates the rule and counts the elements it selects.
+A constraint describes a dependency rule. Use `-inspect` to see which elements it selects and `-check` to evaluate it.
 The [Commerce policy](#complete-commerce-policy) includes an example of each operator.
 
 Each item in `constraints` is an object. All four rule types share these keys.
@@ -427,8 +430,8 @@ endpoint compatibility, then `-inspect` to check the policy against the project.
 
 ## CLI reference
 
-Run `-validate` and `-inspect` from the directory containing `daggerwing.json`. Daggerwing reads only the policy in that directory.
-Both commands write one JSON report to stdout. Metalmark's stderr stays separate.
+Run `-validate`, `-inspect` and `-check` from the directory containing `daggerwing.json`. Daggerwing reads only the policy in that directory.
+Each command writes one JSON report to stdout by default. Metalmark's stderr stays separate.
 
 ### Show help
 
@@ -485,14 +488,47 @@ owner, set `scope.unassigned` to `error`. Strict mode alone leaves the default w
 An unknown owner can still prevent Daggerwing from deciding whether a layer is required. In that case strict inspection reports
 incomplete coverage even if you have suppressed ownership warnings.
 
+### Check architectural conformance
+
+```sh
+"$DAGGERWING" -check -human
+"$DAGGERWING" -check
+"$DAGGERWING" -check -strict
+```
+
+Use `-human` to read the results in your terminal. Omit it for JSON. You can combine it with `-strict`.
+A check validates the policy and maps the project before evaluating the rules. A completed JSON check includes
+`project`, `results`, `findings` and `diagnostics`. Use the constraint ID to connect each finding to its result and policy.
+
+| Rule status | Meaning |
+| --- | --- |
+| `violated` | At least one source occurrence or component cycle proves a violation. |
+| `indeterminate` | Missing evidence could change the decision. |
+| `not-applicable` | No eligible source matched, or a cycle rule selected fewer than two implemented components. |
+| `satisfied` | The available static evidence satisfies the rule. A selected source can have no outgoing dependencies. |
+
+Each result reports its severity and coverage. A violation with `error` severity fails the check. A `warning` remains visible and
+does not fail the check on its own. Coverage can be `partial` even for a violated rule. For example, a direct import of a private
+file proves a violation while a separate computed import leaves another destination unknown. Look at `unresolved` for the
+affected sites and `diagnostics` for mapping or analysis problems. Complete coverage refers to the selected static evidence.
+
+For local review, `-check` permits incomplete coverage. For CI, `-check -strict` also blocks on mapping gaps and partial rule
+coverage, including partial coverage of warning rules. A confirmed error takes precedence over an uncertain outcome.
+
+All constraints apply together. Dependencies must satisfy every applicable allowlist and avoid every prohibition.
+An empty allowlist selection permits no destination within the rule's scope. Import filters apply to each occurrence separately.
+For a direct violation, inspect the source and target alongside the one-based evidence locations. For a cycle, inspect the
+group's members, directed edges and closed witness path. Each step includes a source location. The calls or imports that
+connect components can come from unrelated files.
+
 ### Exit codes
 
 | Exit code | Status                  | Meaning                                                                                      |
 | --------- | ----------------------- | -------------------------------------------------------------------------------------------- |
 | 0         | `success`               | The requested checks passed. Warnings and informational messages may remain.                 |
-| 1         | `failed`                | A mapping error was found, such as ambiguous ownership or a missing required classification. |
+| 1         | `failed`                | A mapping error or an error-level architectural violation was found.                          |
 | 2         | `invalid-specification` | The policy is missing or invalid.                                                            |
-| 3         | `indeterminate`         | Strict inspection could not establish mapping coverage.                                      |
+| 3         | `indeterminate`         | Strict inspection or checking found incomplete coverage.                                      |
 | 4         | `operational-error`     | Invalid arguments, an I/O error or an analysis failure prevented completion.                 |
 
 ## Troubleshooting
@@ -510,5 +546,5 @@ incomplete coverage even if you have suppressed ownership warnings.
 
 From the repository root, run `npm run typecheck` and `npm test`. Use `npm run test:watch` to rerun tests as you edit.
 
-Run `npm run audit -- phase-i` for the [Phase I acceptance suite](test/acceptance/README.md). It builds a fresh copy of the CLI
-and checks each numbered criterion in the [technical whitepaper](whitepaper.md).
+Run `npm run audit -- phase-i` and `npm run audit -- phase-ii` for the [acceptance suites](test/acceptance/README.md).
+Each builds a fresh copy of the CLI and checks the corresponding criteria in the [technical whitepaper](whitepaper.md).
