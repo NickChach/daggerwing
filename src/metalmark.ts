@@ -2,7 +2,9 @@ import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { z } from "zod";
-import { elementKinds, relationshipKinds, type Diagnostic, type Graph } from "./model.ts";
+import {
+	callBases, callDestinations, elementKinds, relationshipKinds, signatureOrigins, type Diagnostic, type Graph,
+} from "./model.ts";
 
 const name = z.string().min(1);
 const coordinate = z.int().positive();
@@ -20,6 +22,17 @@ const node = z
 	);
 const importKind = z.enum(["runtime", "type-only", "side-effect", "dynamic", "require"]);
 const site = { ...location, from: name.optional() };
+const provider = { module: z.string().optional(), package: z.string().optional() };
+const signature = z.object({
+	...location, ...provider, origin: z.enum(signatureOrigins), kind: name, name: z.string().optional(),
+});
+const callEvidence = z.object({
+	...provider,
+	basis: z.enum(callBases),
+	declaration: z.object(location).optional(),
+	signature: signature.optional(),
+	signatureCandidates: z.array(signature).min(1).optional(),
+});
 const unresolved = z.discriminatedUnion("kind", [
 	z.looseObject({
 		...site,
@@ -34,6 +47,8 @@ const unresolved = z.discriminatedUnion("kind", [
 		endLine: coordinate,
 		endColumn: coordinate,
 		reason: z.enum(["unsupported-scope", "no-local-target"]),
+		destination: z.enum(callDestinations),
+		evidence: callEvidence.optional(),
 	}),
 ]);
 const evidence = z.looseObject({

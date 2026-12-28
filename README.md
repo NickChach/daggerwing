@@ -512,6 +512,15 @@ does not fail the check on its own. Coverage can be `partial` even for a violate
 file proves a violation while a separate computed import leaves another destination unknown. Look at `unresolved` for the
 affected sites and `diagnostics` for mapping or analysis problems. Complete coverage refers to the selected static evidence.
 
+For unresolved calls, `reason` explains why Metalmark recorded no local edge. `destination` describes what it could
+establish about the callable. Daggerwing excludes verified `standard-library`, `node-builtin` and `external-dependency`
+calls from local dependency and cycle uncertainty. Import rules still apply to the modules supplying those calls.
+
+A `project-local` declaration can narrow the possible target to a file even when the callable has no graph node.
+Calls marked `dynamic` or `unknown` remain relevant when a possible target could change a decision. JSON reports
+retain optional `evidence` such as the declaration and signature candidates. A signature describes the contract
+of a call. A local implementation can satisfy a library signature.
+
 For local review, `-check` permits incomplete coverage. For CI, `-check -strict` also blocks on mapping gaps and partial rule
 coverage, including partial coverage of warning rules. A confirmed error takes precedence over an uncertain outcome.
 

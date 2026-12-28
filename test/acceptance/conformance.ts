@@ -90,6 +90,7 @@ export function human(lab: Lab, policy: Row, options: CheckOptions, r: Row) {
 		for (const e of sites) {
 			const location = [e.file, e.line, e.column].join(":");
 			assert.ok(text.includes(location), "missing " + location + " in " + text);
+			if (e.destination) assert.ok(text.includes(location + " CALLS " + e.reason + " (" + e.destination + ")"));
 		}
 	}
 }

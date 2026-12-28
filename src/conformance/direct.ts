@@ -1,5 +1,5 @@
 import { agreement, evaluate, included, normal } from "../mapping.ts";
-import type { Endpoint, Occurrence, Ownership, Unresolved } from "../model.ts";
+import { elementKinds, type Endpoint, type Occurrence, type Ownership, type Unresolved } from "../model.ts";
 import { alternatives, canOriginate, canReceive, type Constraint, type Policy, type Selector } from "../policy.ts";
 import { relationships, type EvidenceIndex } from "./evidence.ts";
 
@@ -38,6 +38,19 @@ function predicate(rule: Rule, policy: Policy) {
 		const match = evaluate(rule.to, target);
 		return and(scopeOf(rule.scope, source, target), rule.type === "forbid" ? match : not(match));
 	};
+}
+
+// An unindexed local declaration can identify a file without identifying
+// a graph node. Apply known file predicates and leave its name and kind open.
+const callTargets = elementKinds.filter((kind) => canReceive(kind, "CALLS"));
+function localCallGap(rule: Rule, source: Endpoint, file: Endpoint) {
+	if (rule.type === "access-through" || scopeOf(rule.scope, source, file) === false) return false;
+	if ("all" in rule.to) return rule.type === "forbid";
+	const { name, ...selector } = rule.to;
+	return callTargets.some((kind) => {
+		const match = evaluate(selector, { ...file, kind });
+		return rule.type === "forbid" ? match !== false : match !== true || name !== undefined;
+	});
 }
 
 // A package of unknown identity can match an exact package selector, but never a file selector.
@@ -118,11 +131,17 @@ export function direct(rule: Rule, policy: Policy, index: EvidenceIndex) {
 		}
 		return callbacks.get(key);
 	}
-	for (const { source, site } of index.unresolved) {
+	for (const { source, site, targetFile } of index.unresolved) {
 		if (!matches(site.kind, site.kind === "IMPORTS" ? site.importKind : undefined)) continue;
 		const unsupported = site.kind === "CALLS" && site.reason === "unsupported-scope";
 		if (!sources.has(source) && !(unsupported && [...sources.keys()].some((s) => s.record === source.record))) continue;
-		if (site.kind === "IMPORTS" ? importGap(rule, policy, source, site) : callbackGap(source)) unresolved.push(site);
+		let relevant;
+		if (site.kind === "IMPORTS") relevant = importGap(rule, policy, source, site);
+		else if (site.destination === "project-local") {
+			relevant = targetFile ? localCallGap(rule, source, targetFile)
+				: index.elements.some((e) => e.kind === "file" && e.record && localCallGap(rule, source, e));
+		} else relevant = callbackGap(source);
+		if (relevant) unresolved.push(site);
 	}
 	return { violations, unresolved, partial: partial || unresolved.length > 0, applicable: sources.size > 0 };
 }

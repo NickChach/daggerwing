@@ -1,5 +1,5 @@
 import { rebase, type Bindings } from "../mapping.ts";
-import { compare, type Endpoint, type Graph, type Location, type Occurrence, type Unresolved } from "../model.ts";
+import { compare, type CallSignature, type Endpoint, type Graph, type Location, type Occurrence, type Unresolved } from "../model.ts";
 import { alternatives, defaultRelationships, type Constraint } from "../policy.ts";
 
 function byLocation(a: Location, b: Location) {
@@ -27,6 +27,7 @@ const mapperFailures = new Set([
 
 export function evidence(root: string, graph: Graph, bindings: Bindings) {
 	const path = (file: string) => rebase(root, graph.configPath, file);
+	const signature = (s: CallSignature) => s.origin === "project-local" ? { ...s, file: path(s.file) } : s;
 	const nodes = new Map<string, Endpoint>();
 	const files = new Map<string, Endpoint>();
 	for (const [source, record] of bindings.bySource) {
@@ -43,6 +44,21 @@ export function evidence(root: string, graph: Graph, bindings: Bindings) {
 	const unresolvedSites = new Map<string, Unresolved>();
 	for (const item of graph.unresolved ?? []) {
 		const site = { ...item, file: path(item.file) };
+		if (site.kind === "CALLS") {
+			// Only the destination identifies the callable. A signature can
+			// describe a library contract implemented by a local callback.
+			if (site.destination === "standard-library" || site.destination === "node-builtin" ||
+				site.destination === "external-dependency") continue;
+			if (site.evidence) {
+				const { declaration, signature: declared, signatureCandidates } = site.evidence;
+				site.evidence = {
+					...site.evidence,
+					declaration: declaration && { ...declaration, file: path(declaration.file) },
+					signature: declared && signature(declared),
+					signatureCandidates: signatureCandidates?.map(signature),
+				};
+			}
+		}
 		unresolvedSites.set(identity(site), site);
 	}
 	for (const edge of graph.edges) {
@@ -69,7 +85,9 @@ export function evidence(root: string, graph: Graph, bindings: Bindings) {
 		const file = byFile.get(site.file);
 		if (!file?.record?.ownership) continue;
 		const declaration = site.kind === "CALLS" && site.from ? nodes.get(site.from) : undefined;
-		unresolved.push({ site, source: declaration?.record === file.record ? declaration : file });
+		const targetFile = site.kind === "CALLS" && site.destination === "project-local" && site.evidence?.declaration
+			? byFile.get(site.evidence.declaration.file) : undefined;
+		unresolved.push({ site, source: declaration?.record === file.record ? declaration : file, targetFile });
 	}
 	const gaps = { unbounded: bindings.gaps.unbounded, missing: new Set(bindings.gaps.missing) };
 	for (const diagnostic of graph.diagnostics ?? []) {

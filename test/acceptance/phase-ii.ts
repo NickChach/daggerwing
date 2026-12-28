@@ -371,7 +371,57 @@ check(5, "callback with no local target may reach a local function", (lab) => {
 	const { r } = evaluate(lab, { ...commerce, constraints }, { commerce: true, files }, {
 		callback: "indeterminate", unrelated: "satisfied",
 	});
-	gap(r, "callback", { file: loader, line: 1, column: 39, reason: "no-local-target" });
+	gap(r, "callback", {
+		file: loader, line: 1, column: 39, reason: "no-local-target", destination: "dynamic",
+		evidence: { basis: "parameter", signature: { origin: "project-local", file: loader } },
+	});
+	human(lab, { ...commerce, constraints }, { commerce: true, files }, r);
+});
+check(5, "standard library calls cannot reach another component or close a cycle", (lab) => {
+	const files = {
+		[create]: "export function run() { return Number(1); }",
+		[refund]: 'import "../orders/create"; export function refund() {}',
+	};
+	const constraints = [
+		{ ...calls, id: "local", from: orders, to: payments },
+		{ ...cycles, relationships: ["CALLS", "IMPORTS"] },
+	];
+	const { raw } = evaluate(lab, { ...pairPolicy, constraints }, { files, strict: true }, {
+		local: "satisfied", cycles: "satisfied",
+	});
+	assert.ok(read(raw).unresolved.some((s: Row) => s.file === create && s.destination === "standard-library"));
+});
+check(5, "destination classification takes precedence over signature origin", (lab) => {
+	const files = {
+		[create]: "export function run(cb: () => void) { cb(); }",
+		[refund]: 'import "../orders/create"; export function refund() {}',
+	};
+	const constraints = [
+		{ ...calls, id: "local", from: orders, to: payments },
+		{ ...cycles, relationships: ["CALLS", "IMPORTS"] },
+	];
+	const policy = { ...pairPolicy, constraints };
+	const partial = { local: "indeterminate", cycles: "indeterminate" } as const;
+	const { raw } = evaluate(lab, policy, { files, strict: true, code: 3 }, partial);
+	const response = read(raw);
+	delete response.configPath;
+	const site = response.unresolved.find((s: Row) => s.file === create);
+	site.reason = "unsupported-scope";
+	for (const destination of ["node-builtin", "external-dependency"]) {
+		site.destination = destination;
+		site.evidence = { basis: "module-export", module: destination === "node-builtin" ? "node:fs" : "pkg" };
+		evaluate(lab, policy, { files, response, strict: true }, { local: "satisfied", cycles: "satisfied" });
+	}
+	const signature = { origin: "standard-library", file: "lib.es5.d.ts", kind: "MethodSignature", line: 1, column: 2 };
+	site.destination = "dynamic";
+	site.evidence = { basis: "ambiguous-binding", signatureCandidates: [signature, {
+		...signature, origin: "external-dependency", file: "index.d.ts", package: "pkg",
+	}] };
+	const { r } = evaluate(lab, policy, { files, response, strict: true, code: 3 }, partial);
+	for (const id of ["local", "cycles"]) gap(r, id, site);
+	site.destination = "unknown";
+	delete site.evidence;
+	evaluate(lab, policy, { files, response, strict: true, code: 3 }, partial);
 });
 check(5, "known external destination cannot violate local restrictions", (lab) => {
 	const files = { [loader]: 'import "node:crypto";', "src/node.d.ts": 'declare module "node:crypto" {}' };

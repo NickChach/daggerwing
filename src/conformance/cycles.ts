@@ -194,29 +194,34 @@ function cycleCoverage(
 		if (canReceive(element.kind, "CALLS")) callable.add(vertex(owner));
 	}
 	const unknown = new Map<Vertex, Map<string, { sites: Unresolved[]; edges: PossibleEdge[] }>>();
-	for (const { source, site } of index.unresolved) {
+	for (const { source, site, targetFile } of index.unresolved) {
 		if (site.reason === "unknown-package" || !matches(site.kind, site.kind === "IMPORTS" ? site.importKind : undefined)) continue;
 		const owner = source.record!.ownership!;
 		if (!eligible(owner)) continue;
-		if (!usable(owner)) {
+		const target = targetFile?.record?.ownership;
+		if (targetFile && (!target || !eligible(target) || owner === target)) continue;
+		if (!usable(owner) || (target && !usable(target))) {
 			partial = true;
 			continue;
 		}
 		const from = vertex(owner);
 		if (!unknown.has(from)) unknown.set(from, new Map());
-		const byKind = unknown.get(from)!;
-		if (!byKind.has(site.kind)) {
+		const byTarget = unknown.get(from)!;
+		const local = site.kind === "CALLS" && site.destination === "project-local";
+		const key = targetFile ? "local:" + targetFile.id : local ? "project-local" : site.kind;
+		if (!byTarget.has(key)) {
 			const edges: PossibleEdge[] = [];
-			for (const to of site.kind === "IMPORTS" ? files : callable) {
+			const targets = target ? [vertex(target)] : site.kind === "IMPORTS" || local ? files : callable;
+			for (const to of targets) {
 				if (to === from) continue;
 				const edge = { from, to };
 				edges.push(edge);
 				if (typeof from === "string" && typeof to === "string") link(possible, from, to);
 				else uncertain.push(edge);
 			}
-			byKind.set(site.kind, { sites: [], edges });
+			byTarget.set(key, { sites: [], edges });
 		}
-		byKind.get(site.kind)!.sites.push(site);
+		byTarget.get(key)!.sites.push(site);
 	}
 	const groupOf = new Map<string, string>();
 	for (const group of groups(possible)) for (const id of group) groupOf.set(id, group[0]);
@@ -227,8 +232,8 @@ function cycleCoverage(
 	};
 	if (uncertain.some(relevant)) partial = true;
 	const unresolved: Unresolved[] = [];
-	for (const byKind of unknown.values()) {
-		for (const { sites, edges } of byKind.values()) {
+	for (const byTarget of unknown.values()) {
+		for (const { sites, edges } of byTarget.values()) {
 			if (edges.some(relevant)) unresolved.push(...sites);
 		}
 	}

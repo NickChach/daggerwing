@@ -74,9 +74,34 @@ export type FileRecord = {
 export type Location = { file: string; line: number; column: number };
 export type ImportKind = "runtime" | "type-only" | "side-effect" | "dynamic" | "require";
 export type Evidence = Location & { import?: { resolution: string; kind: ImportKind; specifier: string } };
+export const signatureOrigins = ["standard-library", "node-builtin", "external-dependency", "project-local"] as const;
+export const callDestinations = [...signatureOrigins, "dynamic", "unknown"] as const;
+export const callBases = [
+	"value-binding", "module-export", "receiver", "factory-result", "parameter", "computed-access",
+	"ambiguous-receiver", "ambiguous-binding", "unindexed-declaration", "runtime-value",
+] as const;
+type Provider = { module?: string; package?: string };
+export type CallSignature = Location & Provider & {
+	origin: (typeof signatureOrigins)[number];
+	kind: string;
+	name?: string;
+};
+type CallEvidence = Provider & {
+	basis: (typeof callBases)[number];
+	declaration?: Location;
+	signature?: CallSignature;
+	signatureCandidates?: CallSignature[];
+};
 export type Unresolved = Location & { from?: string } & (
 	| { kind: "IMPORTS"; importKind: ImportKind; reason: string; specifier?: string }
-	| { kind: "CALLS"; reason: string; endLine: number; endColumn: number }
+	| {
+		kind: "CALLS";
+		reason: string;
+		endLine: number;
+		endColumn: number;
+		destination: (typeof callDestinations)[number];
+		evidence?: CallEvidence;
+	}
 );
 
 export type Graph = {

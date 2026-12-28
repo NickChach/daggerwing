@@ -727,7 +727,7 @@ check(6, "standalone MDX evidence stays outside the compiler inventory", (l) => 
 	assert.deepEqual(r.files.map((f: Row) => f.file), [file]);
 });
 const external = { id: "external", kind: "file", file: "vendor/lib.ts", name: "lib.ts" };
-const call = { ...position, kind: "CALLS", endLine: 1, endColumn: 4, reason: "no-local-target" };
+const call = { ...position, kind: "CALLS", endLine: 1, endColumn: 4, reason: "no-local-target", destination: "unknown" };
 const caller = { ...position, kind: "function", id: "caller", name: "run" };
 function importGraph(from: typeof fileNode, to: typeof fileNode, site = from.file) {
 	const evidence = [{ ...position, file: site, import: { kind: "runtime", resolution: "typescript", specifier: to.file } }];
@@ -756,8 +756,17 @@ for (const [label, extra] of [
 	["invalid unresolved kind", { unresolved: [{ ...position, kind: "WRITES", reason: "bogus" }] }],
 	[
 		"invalid unresolved reason",
-		{ unresolved: [{ ...position, kind: "CALLS", endLine: 1, endColumn: 4, reason: "bogus" }] },
+		{ unresolved: [{ ...call, reason: "bogus" }] },
 	],
+	["missing call destination", { unresolved: [{ ...call, destination: undefined }] }],
+	["invalid call destination", { unresolved: [{ ...call, destination: "external" }] }],
+	["invalid call basis", { unresolved: [{ ...call, evidence: { basis: "guessed" } }] }],
+	["invalid call declaration", { unresolved: [{ ...call, evidence: {
+		basis: "value-binding", declaration: { ...position, line: 0 },
+	} }] }],
+	["invalid call signature origin", { unresolved: [{ ...call, evidence: {
+		basis: "parameter", signature: { ...position, kind: "FunctionType", origin: "dynamic" },
+	} }] }],
 	[
 		"missing import metadata",
 		{ nodes: [fileNode], edges: [{ from: fileNode.id, to: fileNode.id, kind: "IMPORTS", evidence: [position] }] },

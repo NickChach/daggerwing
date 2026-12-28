@@ -24,11 +24,11 @@ function step({ from, to, evidence }: ComponentEdge) {
 	return { from, to, evidence: evidence.map(occurrence) };
 }
 
-function unresolved(site: Unresolved) {
-	const common = { ...location(site), from: site.from, reason: site.reason, kind: site.kind };
+function unresolved(site: Unresolved): Unresolved {
+	const common = { ...location(site), from: site.from, reason: site.reason };
 	return site.kind === "IMPORTS"
-		? { ...common, importKind: site.importKind, specifier: site.specifier }
-		: { ...common, endLine: site.endLine, endColumn: site.endColumn };
+		? { ...common, kind: site.kind, importKind: site.importKind, specifier: site.specifier }
+		: { ...common, kind: site.kind, endLine: site.endLine, endColumn: site.endColumn, destination: site.destination, evidence: site.evidence };
 }
 
 function findingsFor({ constraint, violations, severity }: Evaluation) {
@@ -74,7 +74,10 @@ export function humanReport(status: Status, diagnostics: Diagnostic[], report?: 
 					lines.push("  " + position(f.evidence[0]) + " " + f.source.id + " " + f.relationship + " " + f.target.id);
 				}
 			}
-			for (const site of result.unresolved) lines.push("  " + position(site) + " " + site.kind + " " + site.reason);
+			for (const site of result.unresolved) {
+				const detail = site.kind === "CALLS" ? " (" + site.destination + ")" : "";
+				lines.push("  " + position(site) + " " + site.kind + " " + site.reason + detail);
+			}
 		}
 	}
 	for (const d of diagnostics) {

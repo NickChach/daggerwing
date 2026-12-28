@@ -118,7 +118,7 @@ test("nested projects rebase evidence locations without rewriting endpoint IDs",
 
 test("an unresolved callback can close a component cycle only through a callable destination", () => {
 	const unresolved = [{
-		kind: "CALLS", reason: "no-local-target", file: "a.ts", line: 2, column: 1, endLine: 2, endColumn: 4,
+		kind: "CALLS", reason: "no-local-target", destination: "dynamic", file: "a.ts", line: 2, column: 1, endLine: 2, endColumn: 4,
 	}] as const;
 	const data = { edges: [edge("b.ts", "a.ts")], unresolved: [...unresolved] };
 	expect(check([cycle], data).status).toBe("success");
@@ -126,6 +126,46 @@ test("an unresolved callback can close a component cycle only through a callable
 	const possible = check([cycle], { ...data, nodes });
 	expect(possible.status).toBe("indeterminate");
 	expect(possible.findings).toEqual([]);
+});
+
+test("a local declaration bounds direct and cycle uncertainty even without an indexed callable", () => {
+	const call = {
+		kind: "CALLS", destination: "project-local", reason: "unsupported-scope",
+		file: "a.ts", line: 1, column: 1, endLine: 1, endColumn: 4,
+	} as const;
+	const local = (file: string) => ({
+		...call, evidence: { basis: "unindexed-declaration" as const, declaration: { file, line: 2, column: 3 } },
+	});
+	const rule = { ...imports, id: "direct", from: { component: "a" }, to: { component: "b" }, relationships: ["CALLS"] };
+	const data = { edges: [edge("b.ts", "a.ts")] };
+	for (const file of ["a.ts", "c.ts"]) {
+		const r = check([rule, cycle], { ...data, unresolved: [local(file)] });
+		expect(r.results.map((v: { coverage: string }) => v.coverage)).toEqual(["complete", "complete"]);
+	}
+	const r = check([rule, cycle], { ...data, unresolved: [local("b.ts")] });
+	expect(r.findings).toEqual([]);
+	for (const result of r.results) {
+		expect(result).toMatchObject({ status: "indeterminate", unresolved: [local("b.ts")] });
+	}
+	const unlocated = check([rule, cycle], { ...data, unresolved: [call] });
+	for (const result of unlocated.results) expect(result.status).toBe("indeterminate");
+});
+
+test("only project-relative signature paths are rebased, and signatures never select a runtime target", () => {
+	const signature = { origin: "project-local", file: "../a.ts", kind: "FunctionType", line: 1, column: 1 } as const;
+	const library = { ...signature, origin: "standard-library", file: "lib.es5.d.ts" } as const;
+	const site = {
+		kind: "CALLS", destination: "dynamic", reason: "no-local-target",
+		file: "../a.ts", line: 3, column: 1, endLine: 3, endColumn: 4,
+	} as const;
+	const r = check([{ ...imports, id: "direct", relationships: ["CALLS"], to: { component: "b" } }], {
+		configPath: "config/tsconfig.json", sourceFiles: ["../a.ts", "../b.ts"],
+		nodes: [{ id: "fn", file: "../b.ts", kind: "function", name: "target" }],
+		unresolved: [{ ...site, evidence: { basis: "ambiguous-binding", signatureCandidates: [signature, library] } }],
+	});
+	expect(r.results[0].unresolved[0]).toMatchObject({
+		file: "a.ts", destination: "dynamic", evidence: { signatureCandidates: [{ ...signature, file: "a.ts" }, library] },
+	});
 });
 
 test("separate cyclic groups each have a witness and exclude the one-way link between them", () => {
