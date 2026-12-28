@@ -711,12 +711,46 @@ Unresolved evidence alone cannot establish a prohibited destination.
   narrows it. A known external package with unknown identity can affect an external allowlist but cannot establish a cross-component import.
 - A relative fallback is an authored reference. Match the fallback edge and unresolved record by normalised file, source position, import
   form and specifier. Count that site once and never treat the guessed path as a verified destination.
-- A call with no local target may be a callback or external operation. Do not infer either from the reason alone. A proven external target
-  cannot violate an internal call restriction. For an unknown callback retain possible local targets consistent with the source,
-  relationship and known facts. An unsupported scope limits confidence only in checks that could involve the missing evidence.
 - Preserve compiler and mapper diagnostics. A missing file or analysis region affects predicates whose evidence it could hide. If the
   affected extent cannot be bounded, mark potentially affected checks partial. Unrelated type errors do not imply missing dependencies. An
   empty unresolved list cannot certify runtime completeness.
+
+#### 6.6.1 Calls and declared contracts
+
+Architectural conformance checks the dependencies expressed by the source. Runtime dispatch can remain open even when the static
+dependency is clear. Evaluate every resolved `CALLS` occurrence, including calls through aliases and re-exports. Evaluate imports,
+type references and other recorded relationships independently. An unresolved call cannot erase any of these relationships.
+
+For example, suppose Payments imports an Orders workflow and supplies its own refund function to the workflow's `run(refund: () => void)`
+parameter. Calling `refund()` inside Orders expresses reliance on that contract. It does not by itself establish an Orders dependency on
+Payments or a cycle back to Payments. If Orders instead imports and calls the Payments implementation directly, both occurrences count.
+If Orders uses a callback type declared in Payments, any reported `TYPE_DEPENDS_ON` relationship still counts.
+
+Use Metalmark's `reason` to distinguish a visited call from a skipped scope and `destination` to interpret the available target evidence.
+Apply the following rules to both direct checks and the component graph.
+
+1. A verified `standard-library`, `node-builtin` or `external-dependency` destination cannot supply a missing local call edge.
+2. A `project-local` destination can hide a static dependency. Use the reported declaration file, when available, to restrict possible
+   owners and file matches. A declaration can exist without an indexed callable. Retain uncertainty wherever the missing edge could
+   change the result.
+3. For a visited `dynamic` call (`no-local-target`), consider the declared `evidence.signature` and every entry in
+   `evidence.signatureCandidates` together. When at least one signature is present and all origins are library, Node built-in or external
+   dependency declarations, the call adds no local coverage gap. This applies to an array parameter's `push` method even though the
+   caller could supply an override.
+4. The same applies to a visited `dynamic` invocation through a supplied function parameter or a typed member of an injected object
+   when all reported signatures are project-local contract declarations (`FunctionType`, `CallSignature` or `MethodSignature`).
+   Require at least one such signature. A parameter alone is insufficient. A concrete function, method or arrow implementation is
+   distinct from a contract declaration.
+5. Otherwise retain plausible local targets for relevant `dynamic` and `unknown` calls. This includes missing signatures, mixed local
+   and external candidates, and competing implementations whose completeness is unknown. A selected overload cannot overrule other
+   candidates. A signature alone cannot clear an `unsupported-scope` gap. Use available source, relationship and destination facts to
+   exclude checks the site cannot affect.
+
+Preserve the analyser's runtime evidence. A signature describes the contract TypeScript checked and cannot identify the runtime
+implementation or establish a call edge. Include a site in a constraint's `unresolved` list only if it leaves an architectural question
+open. Retain its location, reason, destination and supporting evidence there. Complete coverage makes no guarantee about runtime dispatch.
+
+#### 6.6.2 Cycles and result precedence
 
 For cycles, use the resolved projection for confirmed findings. Do not add edges for alternative owners of an ambiguously bound file. That
 binding error stands separately. For instance, if both Orders and Payments refer to a file owned by either one, combining both assignments

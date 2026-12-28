@@ -18,6 +18,26 @@ function identity(site: Unresolved) {
 		: [...key, site.endLine, site.endColumn, site.from]);
 }
 
+function library(origin: string) {
+	return origin === "standard-library" || origin === "node-builtin" || origin === "external-dependency";
+}
+
+// A contract can settle the static dependency without identifying the runtime callable.
+function mayHideLocalCall({ destination, reason, evidence }: Extract<Unresolved, { kind: "CALLS" }>) {
+	if (library(destination)) return false;
+	if (destination !== "dynamic" || reason !== "no-local-target" || !evidence) return true;
+
+	const { signature, signatureCandidates = [], basis } = evidence;
+	const signatures = signature ? [signature, ...signatureCandidates] : signatureCandidates;
+	if (!signatures.length) return true;
+	if (signatures.every((s) => library(s.origin))) return false;
+
+	// Metalmark reports typed object members as runtime values or ambiguous receivers.
+	if (basis !== "parameter" && basis !== "runtime-value" && basis !== "ambiguous-receiver") return true;
+	return !signatures.every((s) => s.origin === "project-local" &&
+		(s.kind === "FunctionType" || s.kind === "CallSignature" || s.kind === "MethodSignature"));
+}
+
 // Metalmark reports disabled or failed content mapping separately from missing
 // inventory. The file can still be owned while its outgoing evidence is missing.
 const mapperFailures = new Set([
@@ -45,10 +65,7 @@ export function evidence(root: string, graph: Graph, bindings: Bindings) {
 	for (const item of graph.unresolved ?? []) {
 		const site = { ...item, file: path(item.file) };
 		if (site.kind === "CALLS") {
-			// Only the destination identifies the callable. A signature can
-			// describe a library contract implemented by a local callback.
-			if (site.destination === "standard-library" || site.destination === "node-builtin" ||
-				site.destination === "external-dependency") continue;
+			if (!mayHideLocalCall(site)) continue;
 			if (site.evidence) {
 				const { declaration, signature: declared, signatureCandidates } = site.evidence;
 				site.evidence = {

@@ -128,6 +128,35 @@ test("an unresolved callback can close a component cycle only through a callable
 	expect(possible.findings).toEqual([]);
 });
 
+test("direct and cycle checks distinguish injected contracts from missing local implementations", () => {
+	const signature = { origin: "project-local", file: "a.ts", line: 1, column: 1, kind: "CallSignature" } as const;
+	const member = { ...signature, kind: "MethodSignature" };
+	const injected = {
+		kind: "CALLS", destination: "dynamic", reason: "no-local-target",
+		file: "a.ts", line: 3, column: 1, endLine: 3, endColumn: 7,
+		evidence: { basis: "ambiguous-receiver", signature, signatureCandidates: [member] },
+	} satisfies NonNullable<Graph["unresolved"]>[number];
+	const rule = { ...imports, id: "direct", relationships: ["CALLS"], to: { component: "b" } };
+	function evaluate(site: NonNullable<Graph["unresolved"]>[number]) {
+		return check([rule, cycle], {
+			nodes: [...graph.nodes, { id: "fn", file: "b.ts", name: "target", kind: "function" }],
+			edges: [edge("b.ts", "a.ts")], unresolved: [site],
+		});
+	}
+	expect(evaluate(injected).status).toBe("success");
+	for (const site of [
+		{ ...injected, reason: "unsupported-scope" },
+		{ ...injected, destination: "unknown" as const },
+		{ ...injected, evidence: { ...injected.evidence, signature: { ...signature, kind: "MethodDeclaration" } } },
+		{ ...injected, evidence: { ...injected.evidence, signatureCandidates: [{ ...member, kind: "ArrowFunction" }] } },
+	]) {
+		const result = evaluate(site);
+		expect(result.status).toBe("indeterminate");
+		expect(result.findings).toEqual([]);
+		for (const rule of result.results) expect(rule.unresolved).toEqual([site]);
+	}
+});
+
 test("a local declaration bounds direct and cycle uncertainty even without an indexed callable", () => {
 	const call = {
 		kind: "CALLS", destination: "project-local", reason: "unsupported-scope",

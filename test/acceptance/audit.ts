@@ -6,7 +6,7 @@ import { instrument, Lab, prepare } from "./harness.ts";
 
 // Deliberately independent of registration. Update when changing the required cases.
 const phaseICounts = [10, 225, 9, 2, 4, 25, 3, 6, 2, 14, 9, 4, 33, 1, 3];
-const phaseIICounts = [4, 4, 2, 3, 11, 7];
+const phaseIICounts = [4, 4, 2, 3, 18, 7];
 
 async function audit() {
 	const phase = process.argv[2];

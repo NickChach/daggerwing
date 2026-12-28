@@ -362,21 +362,69 @@ check(5, "confirmed bypass retains the unresolved site and wins over strict unce
 	const { r } = evaluate(lab, uncertain, options, { ...incomplete, "payments-entry": direct["payments-entry"] });
 	gap(r, "payments-entry", computedSite);
 });
-check(5, "callback with no local target may reach a local function", (lab) => {
-	const files = { [loader]: "export function run(cb: () => void) { cb(); }" };
+// Payments already imports Orders. A possible call back into Payments
+// would affect both the direct rule and the possible cycle projection.
+const contractPolicy = {
+	...pairPolicy,
+	constraints: [
+		{ ...calls, id: "local", from: orders, to: payments },
+		{ ...cycles, relationships: ["CALLS", "IMPORTS"] },
+	],
+};
+const completeCalls = { local: "satisfied", cycles: "satisfied" } as const;
+const partialCalls = { local: "indeterminate", cycles: "indeterminate" } as const;
+const callback = "export function run(cb: () => void) { cb(); }";
+function contractFiles(source: string) {
+	return {
+		[create]: source,
+		[refund]: 'import { run } from "../orders/create"; export function refund() {}',
+	};
+}
+
+for (const [label, source, argument, basis, origin, kind] of [
+	["injected callback", callback, "refund", "parameter", "project-local", "FunctionType"],
+	["injected member", "export function run(port: { refund: () => void }) { port.refund(); }",
+		"{ refund }", "runtime-value", "project-local", "FunctionType"],
+	["array parameter", 'export function run(items: string[]) { items.push("x"); }',
+		"[]", "runtime-value", "standard-library", "MethodSignature"],
+] as const) {
+	check(5, label + " adds no reverse dependency", (lab) => {
+		const files = contractFiles(source);
+		files[refund] += "\nrun(" + argument + ");";
+		const { raw, r } = evaluate(lab, contractPolicy, { files, strict: true }, completeCalls);
+		const graph = read(raw);
+		assert.ok(graph.edges.some((e: Row) => e.kind === "IMPORTS" && e.from === "file:" + refund && e.to === "file:" + create));
+		assert.partialDeepStrictEqual(graph.unresolved.find((s: Row) => s.file === create), {
+			kind: "CALLS", destination: "dynamic", reason: "no-local-target", evidence: { basis, signature: { origin, kind } },
+		});
+		human(lab, contractPolicy, { files, strict: true }, r);
+	});
+}
+
+check(5, "an imported callback contract retains its type dependency", (lab) => {
+	const files = contractFiles('import type { Refund } from "../payments/refund";\nexport function run(cb: Refund) { cb(); }');
+	files[refund] += "\nexport type Refund = () => void;";
 	const constraints = [
-		{ ...calls, id: "callback", from: { name: "run" }, to: { name: "refund" } },
-		{ ...calls, id: "unrelated", from: { name: "cancelOrder" }, to: { name: "refundWithProvider" } },
+		contractPolicy.constraints[0],
+		{ ...rule, id: "types", relationships: ["TYPE_DEPENDS_ON"], from: orders, to: payments },
 	];
-	const { r } = evaluate(lab, { ...commerce, constraints }, { commerce: true, files }, {
-		callback: "indeterminate", unrelated: "satisfied",
+	const { raw } = evaluate(lab, { ...pairPolicy, constraints }, { files, strict: true, code: 1 }, {
+		local: "satisfied", types: [site(create, 2, 25, "TYPE_DEPENDS_ON")],
 	});
-	gap(r, "callback", {
-		file: loader, line: 1, column: 39, reason: "no-local-target", destination: "dynamic",
-		evidence: { basis: "parameter", signature: { origin: "project-local", file: loader } },
+	assert.partialDeepStrictEqual(read(raw).unresolved[0], {
+		file: create, destination: "dynamic", evidence: { signature: { file: refund, kind: "FunctionType" } },
 	});
-	human(lab, { ...commerce, constraints }, { commerce: true, files }, r);
 });
+
+check(5, "a direct call beside an injected callback remains enforceable", (lab) => {
+	const files = contractFiles('import { refund } from "../payments/refund";\n' +
+		"export function run(cb: () => void) { cb(); refund(); }");
+	const { raw } = evaluate(lab, contractPolicy, { files, strict: true, code: 1 }, {
+		local: [site(create, 2, 45, "CALLS")], cycles: "cycle",
+	});
+	assert.partialDeepStrictEqual(read(raw).unresolved[0], { file: create, line: 2, column: 39, destination: "dynamic" });
+});
+
 check(5, "standard library calls cannot reach another component or close a cycle", (lab) => {
 	const files = {
 		[create]: "export function run() { return Number(1); }",
@@ -391,37 +439,87 @@ check(5, "standard library calls cannot reach another component or close a cycle
 	});
 	assert.ok(read(raw).unresolved.some((s: Row) => s.file === create && s.destination === "standard-library"));
 });
-check(5, "destination classification takes precedence over signature origin", (lab) => {
-	const files = {
-		[create]: "export function run(cb: () => void) { cb(); }",
-		[refund]: 'import "../orders/create"; export function refund() {}',
-	};
-	const constraints = [
-		{ ...calls, id: "local", from: orders, to: payments },
-		{ ...cycles, relationships: ["CALLS", "IMPORTS"] },
-	];
-	const policy = { ...pairPolicy, constraints };
-	const partial = { local: "indeterminate", cycles: "indeterminate" } as const;
-	const { raw } = evaluate(lab, policy, { files, strict: true, code: 3 }, partial);
+// Capture the input independently of the verdict under test. Each replay
+// changes only call evidence, keeping the source, target and return path fixed.
+function callGraph(lab: Lab) {
+	const files = contractFiles(callback);
+	const { raw } = lab.invoke(contractPolicy, { files, args: ["-inspect"] });
 	const response = read(raw);
 	delete response.configPath;
-	const site = response.unresolved.find((s: Row) => s.file === create);
-	site.reason = "unsupported-scope";
-	for (const destination of ["node-builtin", "external-dependency"]) {
-		site.destination = destination;
-		site.evidence = { basis: "module-export", module: destination === "node-builtin" ? "node:fs" : "pkg" };
-		evaluate(lab, policy, { files, response, strict: true }, { local: "satisfied", cycles: "satisfied" });
+	assert.equal(response.unresolved.length, 1);
+	const call = response.unresolved[0];
+	assert.partialDeepStrictEqual(call, {
+		file: create, line: 1, column: 39, kind: "CALLS", reason: "no-local-target", destination: "dynamic",
+		evidence: { basis: "parameter", signature: { origin: "project-local", kind: "FunctionType" } },
+	});
+	return { files, response, call };
+}
+const standard = { origin: "standard-library", file: "lib.es5.d.ts", kind: "MethodSignature", line: 1, column: 2 };
+const external = { ...standard, origin: "external-dependency", file: "index.d.ts", package: "pkg" };
+const implementation = { ...standard, origin: "project-local", file: refund, kind: "ArrowFunction" };
+
+check(5, "all reported library contracts leave coverage complete", (lab) => {
+	const { files, response, call } = callGraph(lab);
+	for (const evidence of [
+		{ basis: "runtime-value", signature: { ...standard, origin: "node-builtin", module: "node:fs" } },
+		{ basis: "runtime-value", signature: external },
+		{ basis: "ambiguous-binding", signatureCandidates: [standard, external] },
+	]) {
+		call.evidence = evidence;
+		evaluate(lab, contractPolicy, { files, response, strict: true }, completeCalls);
 	}
-	const signature = { origin: "standard-library", file: "lib.es5.d.ts", kind: "MethodSignature", line: 1, column: 2 };
-	site.destination = "dynamic";
-	site.evidence = { basis: "ambiguous-binding", signatureCandidates: [signature, {
-		...signature, origin: "external-dependency", file: "index.d.ts", package: "pkg",
-	}] };
-	const { r } = evaluate(lab, policy, { files, response, strict: true, code: 3 }, partial);
-	for (const id of ["local", "cycles"]) gap(r, id, site);
-	site.destination = "unknown";
-	delete site.evidence;
-	evaluate(lab, policy, { files, response, strict: true, code: 3 }, partial);
+});
+
+check(5, "skipped scopes require destination evidence beyond a library signature", (lab) => {
+	const { files, response, call } = callGraph(lab);
+	call.reason = "unsupported-scope";
+	for (const destination of ["node-builtin", "external-dependency"]) {
+		call.destination = destination;
+		call.evidence = { basis: "module-export", module: destination === "node-builtin" ? "node:fs" : "pkg" };
+		evaluate(lab, contractPolicy, { files, response, strict: true }, completeCalls);
+	}
+	call.destination = "dynamic";
+	call.evidence = { basis: "ambiguous-binding", signatureCandidates: [standard, external] };
+	const { r } = evaluate(lab, contractPolicy, { files, response, strict: true, code: 3 }, partialCalls);
+	for (const id of ["local", "cycles"]) gap(r, id, call);
+});
+
+check(5, "missing or competing evidence keeps relevant calls uncertain", (lab) => {
+	const { files, response, call } = callGraph(lab);
+	const policy = { ...pairPolicy, constraints: [
+		...contractPolicy.constraints, { ...calls, id: "unrelated", from: payments, to: orders },
+	] };
+	for (const evidence of [
+		{ basis: "parameter" },
+		{ basis: "runtime-value", signature: implementation },
+		{ basis: "ambiguous-binding", signatureCandidates: [standard, implementation] },
+		{ basis: "ambiguous-binding", signature: standard, signatureCandidates: [implementation, standard] },
+	]) {
+		call.evidence = evidence;
+		const { r } = evaluate(lab, policy, { files, response, strict: true, code: 3 }, {
+			...partialCalls, unrelated: "satisfied",
+		});
+		for (const id of ["local", "cycles"]) gap(r, id, call);
+	}
+	call.destination = "unknown";
+	delete call.evidence;
+	const { r } = evaluate(lab, contractPolicy, { files, response }, partialCalls);
+	for (const id of ["local", "cycles"]) gap(r, id, call);
+	human(lab, contractPolicy, { files, response }, r);
+	evaluate(lab, contractPolicy, { files, response, strict: true, code: 3 }, partialCalls);
+});
+
+check(5, "unindexed local declaration restricts possible destinations", (lab) => {
+	const { files, response, call } = callGraph(lab);
+	call.destination = "project-local";
+	for (const file of [create, refund]) {
+		call.evidence = { basis: "unindexed-declaration", declaration: { file, line: 1, column: 1 } };
+		if (file === create) evaluate(lab, contractPolicy, { files, response, strict: true }, completeCalls);
+		else {
+			const { r } = evaluate(lab, contractPolicy, { files, response, strict: true, code: 3 }, partialCalls);
+			for (const id of ["local", "cycles"]) gap(r, id, call);
+		}
+	}
 });
 check(5, "known external destination cannot violate local restrictions", (lab) => {
 	const files = { [loader]: 'import "node:crypto";', "src/node.d.ts": 'declare module "node:crypto" {}' };

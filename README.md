@@ -516,10 +516,14 @@ For unresolved calls, `reason` explains why Metalmark recorded no local edge. `d
 establish about the callable. Daggerwing excludes verified `standard-library`, `node-builtin` and `external-dependency`
 calls from local dependency and cycle uncertainty. Import rules still apply to the modules supplying those calls.
 
+For a `dynamic` call Metalmark visited, Daggerwing considers the signature and all reported alternatives together.
+If they describe only library contracts or only the declared contract of an injected callback or object member,
+runtime dispatch alone leaves coverage complete. For example, calling a supplied callback adds no dependency on
+the component that provided it. Explicit calls, imports and type references still count independently.
+
 A `project-local` declaration can narrow the possible target to a file even when the callable has no graph node.
-Calls marked `dynamic` or `unknown` remain relevant when a possible target could change a decision. JSON reports
-retain optional `evidence` such as the declaration and signature candidates. A signature describes the contract
-of a call. A local implementation can satisfy a library signature.
+Missing or mixed signatures, skipped scopes and unknown targets can still leave a rule indeterminate. JSON reports
+retain the supporting `evidence` for relevant sites. See [Section 6.6](whitepaper.md#66-incomplete-evidence-and-result-precedence).
 
 For local review, `-check` permits incomplete coverage. For CI, `-check -strict` also blocks on mapping gaps and partial rule
 coverage, including partial coverage of warning rules. A confirmed error takes precedence over an uncertain outcome.
