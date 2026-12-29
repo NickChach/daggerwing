@@ -1,6 +1,6 @@
 import { isAbsolute } from "node:path";
 import { alternatives, declaration, type Policy } from "./policy.ts";
-import type { Classification, Diagnostic, FileRecord, Graph, MappingResult } from "./model.ts";
+import type { Classification, Diagnostic, FileRecord, Graph, MappingResult, Ownership } from "./model.ts";
 import { included, matches, normal, rebase } from "./mapping/paths.ts";
 import { agreement, select } from "./mapping/selectors.ts";
 
@@ -13,6 +13,11 @@ function scopeOf(file: string, scope: Policy["scope"]): FileRecord["scope"] {
 	if (scope?.include && !matches(file, scope.include)) return "not-included";
 	return "governed";
 }
+function ownerOf(file: string, components: [string, Policy["components"][string]][]): Ownership {
+	const candidates = components.filter(([, rule]) => included(file, rule)).map(([id]) => id);
+	return { state: candidates.length === 1 ? "assigned" : candidates.length ? "ambiguous" : "unassigned", candidates };
+}
+
 function inventory(p: Policy, root: string, g: Graph, issues: Diagnostic[]) {
 	const bySource = new Map<string, FileRecord>();
 	const counts = new Map<string, number>();
@@ -47,9 +52,8 @@ function inventory(p: Policy, root: string, g: Graph, issues: Diagnostic[]) {
 			continue;
 		}
 		if (f.scope !== "governed") continue;
-		const candidates = components.filter(([, rule]) => included(file, rule)).map(([id]) => id);
-		const state = candidates.length === 1 ? "assigned" : candidates.length ? "ambiguous" : "unassigned";
-		f.ownership = { state, candidates };
+		f.ownership = ownerOf(file, components);
+		const { state, candidates } = f.ownership;
 		if (state === "ambiguous")
 			issues.push({
 				stage: "binding",
@@ -72,21 +76,39 @@ function inventory(p: Policy, root: string, g: Graph, issues: Diagnostic[]) {
 	return bySource;
 }
 
+type Dimension = NonNullable<Policy["classifications"]>[string];
+
+function classifier(d: Dimension) {
+	const values = Object.entries(d.values);
+	return (file: string, ownership: Ownership): Classification => {
+		const candidates = values.filter(([, v]) => included(file, v)).map(([key]) => key);
+		const required = d.requiredFor;
+		let state: Classification["state"];
+		if (candidates.length) state = candidates.length === 1 ? "assigned" : "ambiguous";
+		else if (!required || matches(file, required.exclude)) state = "absent";
+		else {
+			const applies = required.component ? agreement(ownership, alternatives(required.component)) : true;
+			state = applies === undefined ? "undetermined" : applies ? "missing" : "absent";
+		}
+		return { state, candidates };
+	};
+}
+
+export function couldMatchClassifications(p: Policy, file: string, filters: Record<string, string | string[]>) {
+	const ownership = ownerOf(file, Object.entries(p.components));
+	return Object.entries(filters).every(([id, ids]) => {
+		const value = classifier(p.classifications![id])(file, ownership);
+		return agreement(value, alternatives(ids)) !== false;
+	});
+}
+
 function classify(p: Policy, files: FileRecord[], issues: Diagnostic[]) {
 	return Object.entries(p.classifications ?? {}).map(([id, d]) => {
 		const counts = { id, assigned: 0, absent: 0, missing: 0, ambiguous: 0, undetermined: 0 };
-		const values = Object.entries(d.values);
+		const classifyFile = classifier(d);
 		for (const { file, ownership, classifications } of files) {
 			if (!ownership) continue;
-			const candidates = values.filter(([, v]) => included(file, v)).map(([key]) => key);
-			const required = d.requiredFor;
-			let state: Classification["state"];
-			if (candidates.length) state = candidates.length === 1 ? "assigned" : "ambiguous";
-			else if (!required || matches(file, required.exclude)) state = "absent";
-			else {
-				const applies = required.component ? agreement(ownership, alternatives(required.component)) : true;
-				state = applies === undefined ? "undetermined" : applies ? "missing" : "absent";
-			}
+			const { state, candidates } = classifyFile(file, ownership);
 			classifications[id] = { state, candidates };
 			counts[state]++;
 			const base = { stage: "binding", file, dimension: id, path: "/classifications/" + id } as const;

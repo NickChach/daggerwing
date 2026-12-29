@@ -14,8 +14,8 @@ const graph: Graph = {
 	edges: [],
 	unresolved: [],
 };
-function check(constraints: unknown[], data: Partial<Graph>, owners = components) {
-	const bytes = Buffer.from(JSON.stringify({ version: 1, components: owners, constraints }));
+function check(constraints: unknown[], data: Partial<Graph>, owners = components, classifications?: unknown) {
+	const bytes = Buffer.from(JSON.stringify({ version: 1, components: owners, constraints, classifications }));
 	const { output } = run({
 		command: "check", root: "/project", strict: true, bytes,
 		analyse: () => ({ ...graph, ...data }),
@@ -88,6 +88,49 @@ test("an allowlist covering every other declared owner cannot reject a computed 
 	const r = check([rule], { unresolved: [computed] });
 	expect(r.status).toBe("success");
 	expect(r.results[0].status).toBe("satisfied");
+});
+
+test("parse failures block strict checks only for affected sources, unlike type errors", () => {
+	const rules = ["a", "b"].map((id) => ({ ...imports, id, from: { component: id } }));
+	const diagnostic = { code: "TS1010", severity: "error", file: "a.ts", message: "'*/' expected." } as const;
+	const r = check([...rules, cycle], { diagnostics: [diagnostic] });
+	expect(r.status).toBe("indeterminate");
+	expect(r.results).toMatchObject([
+		{ status: "indeterminate", coverage: "partial" },
+		{ status: "satisfied", coverage: "complete" },
+		{ status: "indeterminate", coverage: "partial" },
+	]);
+	expect(r.diagnostics[0].origin).toEqual(diagnostic);
+	const typeError = { ...diagnostic, code: "TS2322", message: "Type 'string' is not assignable to type 'number'." };
+	expect(check(rules, { diagnostics: [typeError] }).status).toBe("success");
+});
+
+test("missing sources affect only classifications their paths could match", () => {
+	const classifications = { layer: { values: {
+		domain: { include: ["*.ts"], exclude: ["b-*.ts"] },
+		service: { include: ["b-*.ts"] },
+	} } };
+	const rules = ["domain", "service"].map((id) => ({ ...imports, id, from: { classification: { layer: id } } }));
+	const diagnostic = { code: "TS6053", severity: "error", message: "File 'b-missing.ts' not found." } as const;
+	const r = check(rules, { diagnostics: [diagnostic] }, components, classifications);
+	expect(r.status).toBe("indeterminate");
+	expect(r.results).toMatchObject([
+		{ constraint: "domain", status: "satisfied", coverage: "complete" },
+		{ constraint: "service", status: "indeterminate", coverage: "partial" },
+	]);
+});
+
+test("colliding source paths retain both unresolved imports at identical coordinates", () => {
+	const alias = { id: "alias", kind: "file", file: "./a.ts", name: "./a.ts" } as const;
+	const first = { ...computed, from: "a.ts" };
+	const second = { ...computed, file: alias.file, from: alias.id };
+	const r = check([{ ...imports, id: "direct", from: { file: "a.ts" } }], {
+		sourceFiles: [...files, alias.file], nodes: [...graph.nodes, alias], unresolved: [first, second, first],
+	});
+	expect(r.status).toBe("failed");
+	expect(r.diagnostics).toContainEqual(expect.objectContaining({ code: "PATH_COLLISION" }));
+	expect(r.results[0].unresolved).toHaveLength(2);
+	expect(r.results[0].unresolved).toEqual(expect.arrayContaining([first, { ...second, file: "a.ts" }]));
 });
 
 test("a missing mapped region affects its own component while retaining the analyser diagnostic", () => {

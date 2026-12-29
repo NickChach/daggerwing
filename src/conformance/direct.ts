@@ -1,4 +1,4 @@
-import { agreement, evaluate, included, normal } from "../mapping.ts";
+import { agreement, couldMatchClassifications, evaluate, included, normal } from "../mapping.ts";
 import { elementKinds, type Endpoint, type Occurrence, type Ownership, type Unresolved } from "../model.ts";
 import { alternatives, canOriginate, canReceive, type Constraint, type Policy, type Selector } from "../policy.ts";
 import { relationships, type EvidenceIndex } from "./evidence.ts";
@@ -96,6 +96,7 @@ function missingSource(policy: Policy, gaps: EvidenceIndex["gaps"], selector: Se
 		if ("all" in selector) return true;
 		if (selector.file && !included(file, { include: alternatives(selector.file) })) continue;
 		if (selector.component && !alternatives(selector.component).some((id) => included(file, policy.components[id]))) continue;
+		if (selector.classification && !couldMatchClassifications(policy, file, selector.classification)) continue;
 		return true;
 	}
 	return false;
