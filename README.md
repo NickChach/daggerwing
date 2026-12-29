@@ -522,6 +522,9 @@ runtime dispatch alone leaves coverage complete. For example, calling a supplied
 the component that provided it. Explicit calls, imports and type references still count independently.
 
 A `project-local` declaration can narrow the possible target to a file even when the callable has no graph node.
+When Metalmark identifies an exhaustive set of implementations for an unresolved call, Daggerwing checks only those
+candidates for possible violations and cycles. A partial list leaves other targets open. Relevant unresolved sites
+include the matching `implementation` evidence. Candidates alone never establish a violation.
 Missing or mixed signatures, skipped scopes and unknown targets can still leave a rule indeterminate. JSON reports
 retain the supporting `evidence` for relevant sites. See [Section 6.6](whitepaper.md#66-incomplete-evidence-and-result-precedence).
 

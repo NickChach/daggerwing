@@ -77,7 +77,7 @@ export type Evidence = Location & { import?: { resolution: string; kind: ImportK
 export const signatureOrigins = ["standard-library", "node-builtin", "external-dependency", "project-local"] as const;
 export const callDestinations = [...signatureOrigins, "dynamic", "unknown"] as const;
 export const callBases = [
-	"value-binding", "module-export", "receiver", "factory-result", "parameter", "computed-access",
+	"global-binding", "value-binding", "module-export", "receiver", "factory-result", "parameter", "computed-access",
 	"ambiguous-receiver", "ambiguous-binding", "unindexed-declaration", "runtime-value",
 ] as const;
 type Provider = { module?: string; package?: string };
@@ -88,10 +88,23 @@ export type CallSignature = Location & Provider & {
 };
 type CallEvidence = Provider & {
 	basis: (typeof callBases)[number];
+	global?: string;
+	wellKnownSymbol?: string;
 	declaration?: Location;
 	signature?: CallSignature;
 	signatureCandidates?: CallSignature[];
 };
+export type CallImplementation = {
+	basis: "return-values" | "parameter-suppliers" | "conditional" | "value-binding";
+	resolution: "resolved" | "alternatives" | "partial" | "unknown";
+	exhaustive: boolean;
+	candidates: (Location & { id: string })[];
+	limitations?: string[];
+};
+export type CallRange = Location & { from?: string; endLine: number; endColumn: number };
+export function callKey(site: CallRange) {
+	return JSON.stringify([site.file, site.line, site.column, site.endLine, site.endColumn, site.from]);
+}
 export type Unresolved = Location & { from?: string } & (
 	| { kind: "IMPORTS"; importKind: ImportKind; reason: string; specifier?: string }
 	| {
@@ -101,6 +114,7 @@ export type Unresolved = Location & { from?: string } & (
 		endColumn: number;
 		destination: (typeof callDestinations)[number];
 		evidence?: CallEvidence;
+		implementation?: CallImplementation;
 	}
 );
 
@@ -110,6 +124,7 @@ export type Graph = {
 	nodes: { id: string; kind: Kind; name: string; file?: string }[];
 	edges: { from: string; to: string; kind: Relationship; evidence: Evidence[] }[];
 	unresolved?: Unresolved[];
+	callImplementations?: (CallRange & CallImplementation)[];
 	diagnostics?: {
 		code: string;
 		message: string;

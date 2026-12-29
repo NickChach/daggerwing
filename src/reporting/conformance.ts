@@ -28,7 +28,10 @@ function unresolved(site: Unresolved): Unresolved {
 	const common = { ...location(site), from: site.from, reason: site.reason };
 	return site.kind === "IMPORTS"
 		? { ...common, kind: site.kind, importKind: site.importKind, specifier: site.specifier }
-		: { ...common, kind: site.kind, endLine: site.endLine, endColumn: site.endColumn, destination: site.destination, evidence: site.evidence };
+		: {
+			...common, kind: site.kind, endLine: site.endLine, endColumn: site.endColumn,
+			destination: site.destination, evidence: site.evidence, implementation: site.implementation,
+		};
 }
 
 function findingsFor({ constraint, violations, severity }: Evaluation) {

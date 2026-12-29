@@ -729,6 +729,34 @@ check(6, "standalone MDX evidence stays outside the compiler inventory", (l) => 
 const external = { id: "external", kind: "file", file: "vendor/lib.ts", name: "lib.ts" };
 const call = { ...position, kind: "CALLS", endLine: 1, endColumn: 4, reason: "no-local-target", destination: "unknown" };
 const caller = { ...position, kind: "function", id: "caller", name: "run" };
+check(6, "validate local implementation groups before trusting completeness", (l) => {
+	const candidate = { ...position, id: caller.id };
+	const group = {
+		...position, from: caller.id, endLine: 1, endColumn: 4, basis: "value-binding",
+		resolution: "resolved", exhaustive: true, candidates: [candidate],
+	};
+	const graphWith = (...groups: Row[]) => graph([file], {
+		nodes: [caller], unresolved: [{ ...call, from: caller.id }], callImplementations: groups,
+	});
+	l.inspect(minimal, graphWith(group), 0, true);
+	for (const change of [
+		{ candidates: [] }, { candidates: [candidate, candidate] }, { candidates: [{ ...candidate, id: "absent" }] },
+		{ candidates: [{ ...candidate, file: "other.ts" }] }, { candidates: [{ ...candidate, line: 9 }] },
+		{ exhaustive: false }, { resolution: "partial" }, { resolution: "alternatives" },
+		{ limitations: ["unknown-caller"] }, { endColumn: 1 }, { from: "absent" },
+	]) {
+		issue(l.inspect(minimal, graphWith({ ...group, ...change }), 4, true), "INVALID_OUTPUT", "analysis");
+	}
+	issue(l.inspect(minimal, graphWith(group, group), 4, true), "INVALID_OUTPUT", "analysis");
+});
+check(6, "global constructors and well-known symbols retain provider evidence", (l) => {
+	const files = { [file]: 'export function first(s: string) { new TextDecoder(); return s[Symbol.iterator](); }',
+		"tsconfig.json": { ...config, compilerOptions: { ...config.compilerOptions, lib: ["ES2022", "DOM"] } } };
+	const { raw } = l.run(minimal, { files, args: ["-inspect", "-strict"] });
+	const sites = read(raw).unresolved;
+	assert.ok(sites.some((s: Row) => s.evidence?.global === "TextDecoder" && s.evidence.basis === "global-binding"));
+	assert.ok(sites.some((s: Row) => s.evidence?.wellKnownSymbol === "iterator" && s.destination === "standard-library"));
+});
 function importGraph(from: typeof fileNode, to: typeof fileNode, site = from.file) {
 	const evidence = [{ ...position, file: site, import: { kind: "runtime", resolution: "typescript", specifier: to.file } }];
 	return { nodes: [from, to], edges: [{ from: from.id, to: to.id, kind: "IMPORTS", evidence }] };

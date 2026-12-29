@@ -194,24 +194,29 @@ function cycleCoverage(
 		if (canReceive(element.kind, "CALLS")) callable.add(vertex(owner));
 	}
 	const unknown = new Map<Vertex, Map<string, { sites: Unresolved[]; edges: PossibleEdge[] }>>();
-	for (const { source, site, targetFile } of index.unresolved) {
+	for (const { source, site, targetFile, candidates } of index.unresolved) {
 		if (site.reason === "unknown-package" || !matches(site.kind, site.kind === "IMPORTS" ? site.importKind : undefined)) continue;
 		const owner = source.record!.ownership!;
 		if (!eligible(owner)) continue;
-		const target = targetFile?.record?.ownership;
-		if (targetFile && (!target || !eligible(target) || owner === target)) continue;
-		if (!usable(owner) || (target && !usable(target))) {
+		const bounded = candidates ?? (targetFile ? [targetFile] : undefined);
+		const owners = bounded?.flatMap((element) => {
+			const target = element.record?.ownership;
+			return target && target !== owner && eligible(target) ? [target] : [];
+		});
+		if (owners && !owners.length) continue;
+		if (!usable(owner)) {
 			partial = true;
 			continue;
 		}
+		if (owners?.some((target) => !usable(target))) partial = true;
 		const from = vertex(owner);
 		if (!unknown.has(from)) unknown.set(from, new Map());
 		const byTarget = unknown.get(from)!;
 		const local = site.kind === "CALLS" && site.destination === "project-local";
-		const key = targetFile ? "local:" + targetFile.id : local ? "project-local" : site.kind;
+		const key = bounded ? JSON.stringify(bounded.map((e) => e.id)) : local ? "project-local" : site.kind;
 		if (!byTarget.has(key)) {
 			const edges: PossibleEdge[] = [];
-			const targets = target ? [vertex(target)] : site.kind === "IMPORTS" || local ? files : callable;
+			const targets = owners ? new Set(owners.filter(usable).map(vertex)) : site.kind === "IMPORTS" || local ? files : callable;
 			for (const to of targets) {
 				if (to === from) continue;
 				const edge = { from, to };

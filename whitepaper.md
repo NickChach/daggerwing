@@ -730,6 +730,8 @@ Use Metalmark's `reason` to distinguish a visited call from a skipped scope and 
 Apply the following rules to both direct checks and the component graph.
 
 1. A verified `standard-library`, `node-builtin` or `external-dependency` destination cannot supply a missing local call edge.
+   Preserve evidence such as `global` and `wellKnownSymbol`. A symbol key alone cannot identify its receiver's implementation.
+   A global binding creates no package import.
 2. A `project-local` destination can hide a static dependency. Use the reported declaration file, when available, to restrict possible
    owners and file matches. A declaration can exist without an indexed callable. Retain uncertainty wherever the missing edge could
    change the result.
@@ -750,7 +752,30 @@ Preserve the analyser's runtime evidence. A signature describes the contract Typ
 implementation or establish a call edge. Include a site in a constraint's `unresolved` list only if it leaves an architectural question
 open. Retain its location, reason, destination and supporting evidence there. Complete coverage makes no guarantee about runtime dispatch.
 
-#### 6.6.2 Cycles and result precedence
+#### 6.6.2 Possible call implementations
+
+For a call that still leaves a local dependency open, consult Metalmark's `callImplementations` in the same graph.
+Match the original source identity, one-based start and exclusive end coordinates, and enclosing caller ID. A top-level
+site without an enclosing declaration can match its file caller. Chained calls can share a start position. Never join by
+start position alone. Keep each candidate's opaque ID and rebase its declaration location for reporting.
+
+An exhaustive `resolved` group has one implementation and an exhaustive `alternatives` group has at least two distinct
+implementations. Validate the candidate IDs and locations against the graph before relying on completeness. Reject
+contradictory claims of exhaustiveness as unusable analyser output. A `partial` or `unknown` group, or the absence of a
+group, leaves the existing uncertainty rules in force. A list of signatures never proves an exhaustive set of implementations.
+
+For an exhaustive group, evaluate the direct rule against each candidate using the same selectors and scope as for a
+resolved target. If every candidate rules out a violation, the site leaves coverage complete. Otherwise retain the site
+once as a gap. For cycles, only the candidate owners can contribute possible destinations. Apply the usual component
+selection and ownership rules, and retain the site only when it could contribute to a cycle or a relevant binding gap.
+For example, two possible callbacks inside Orders cannot create a cross-component call. Either could still matter to a
+prohibition on a specific Orders function.
+
+Implementation groups supply no confirmed edges, even when exhaustive. They cannot establish a finding, remove a
+confirmed binding dependency or turn an injected contract into a dependency on its provider. For a relevant unresolved
+site with a matching group, retain its basis, resolution, exhaustiveness, candidates and any limitations in `implementation`.
+
+#### 6.6.3 Cycles and result precedence
 
 For cycles, use the resolved projection for confirmed findings. Do not add edges for alternative owners of an ambiguously bound file. That
 binding error stands separately. For instance, if both Orders and Payments refer to a file owned by either one, combining both assignments

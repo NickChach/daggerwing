@@ -197,6 +197,41 @@ test("only project-relative signature paths are rebased, and signatures never se
 	});
 });
 
+test("top-level chained calls match the full range and preserve confirmed binding evidence", () => {
+	const from = "file:../a.ts";
+	const source = { file: "../a.ts", line: 4, column: 1 };
+	const call = {
+		...source, kind: "CALLS", reason: "no-local-target", destination: "dynamic", endLine: 4,
+	} as const;
+	const group = { ...source, from, basis: "conditional", endLine: 4, exhaustive: true, resolution: "resolved" } as const;
+	const local = { id: "local", file: "../a.ts", line: 1, column: 1 };
+	const other = { id: "other", file: "../b.ts", line: 2, column: 1 };
+	const data: Graph = {
+		configPath: "config/tsconfig.json", sourceFiles: ["../a.ts", "../b.ts"],
+		nodes: [
+			{ id: from, kind: "file", file: source.file, name: source.file },
+			{ ...local, kind: "function", name: "local" },
+			{ ...other, kind: "function", name: "other" },
+			{ id: "binding", kind: "variable", file: "../b.ts", name: "binding" },
+		],
+		unresolved: [{ ...call, endColumn: 4 }, { ...call, endColumn: 6 }],
+		callImplementations: [
+			{ ...group, endColumn: 6, candidates: [other] },
+			{ ...group, endColumn: 4, candidates: [local] },
+		],
+		edges: [{ from, to: "binding", kind: "CALLS", evidence: [{ ...source, line: 7 }] }],
+	};
+	const rule = { ...imports, id: "local-only", type: "allow-only", scope: "all", relationships: ["CALLS"], to: { component: "a" } };
+	const r = check([rule], data);
+	expect(r.results[0]).toMatchObject({ status: "violated", coverage: "partial" });
+	expect(r.results[0].unresolved).toHaveLength(1);
+	expect(r.results[0].unresolved[0]).toMatchObject({
+		file: "a.ts", endColumn: 6, implementation: { candidates: [{ ...other, file: "b.ts" }] },
+	});
+	expect(r.findings).toHaveLength(1);
+	expect(r.findings[0].target.id).toBe("binding");
+});
+
 test("separate cyclic groups each have a witness and exclude the one-way link between them", () => {
 	const owners = { ...components, d: { include: ["d.ts"] } };
 	const edges = [

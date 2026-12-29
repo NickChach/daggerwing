@@ -1,5 +1,5 @@
 import { rebase, type Bindings } from "../mapping.ts";
-import { compare, type CallSignature, type Endpoint, type Graph, type Location, type Occurrence, type Unresolved } from "../model.ts";
+import { callKey, compare, type CallSignature, type Endpoint, type Graph, type Location, type Occurrence, type Unresolved } from "../model.ts";
 import { alternatives, defaultRelationships, type Constraint } from "../policy.ts";
 
 function byLocation(a: Location, b: Location) {
@@ -61,11 +61,23 @@ export function evidence(root: string, graph: Graph, bindings: Bindings) {
 	}
 	const elements = [...files.values(), ...Array.from(nodes.values()).filter((e) => e.kind !== "file" || !e.record)];
 	const occurrences: Occurrence[] = [];
+	const implementations = new Map((graph.callImplementations ?? []).map((group) => [callKey(group), group]));
 	const unresolvedSites = new Map<string, Unresolved>();
 	for (const item of graph.unresolved ?? []) {
-		const site = { ...item, file: path(item.file) };
+		const site: Unresolved = { ...item, file: path(item.file) };
 		if (site.kind === "CALLS") {
 			if (!mayHideLocalCall(site)) continue;
+			// Metalmark may supply a file caller for top-level implementation
+			// groups where the unresolved site has no enclosing declaration.
+			const raw = { ...site, file: item.file };
+			const group = implementations.get(callKey(raw)) ?? (!raw.from
+				? implementations.get(callKey({ ...raw, from: files.get(item.file)?.id })) : undefined);
+			if (group) {
+				const { basis, resolution, exhaustive, limitations } = group;
+				const candidates = group.candidates.map((c) => ({ ...c, file: path(c.file) }))
+					.sort((a, b) => byLocation(a, b) || compare(a.id, b.id));
+				site.implementation = { basis, resolution, exhaustive, candidates, limitations: limitations?.toSorted(compare) };
+			}
 			if (site.evidence) {
 				const { declaration, signature: declared, signatureCandidates } = site.evidence;
 				site.evidence = {
@@ -104,7 +116,9 @@ export function evidence(root: string, graph: Graph, bindings: Bindings) {
 		const declaration = site.kind === "CALLS" && site.from ? nodes.get(site.from) : undefined;
 		const targetFile = site.kind === "CALLS" && site.destination === "project-local" && site.evidence?.declaration
 			? byFile.get(site.evidence.declaration.file) : undefined;
-		unresolved.push({ site, source: declaration?.record === file.record ? declaration : file, targetFile });
+		const candidates = site.kind === "CALLS" && site.implementation?.exhaustive
+			? site.implementation.candidates.map((c) => nodes.get(c.id)!) : undefined;
+		unresolved.push({ site, source: declaration?.record === file.record ? declaration : file, targetFile, candidates });
 	}
 	const gaps = { unbounded: bindings.gaps.unbounded, missing: new Set(bindings.gaps.missing) };
 	for (const diagnostic of graph.diagnostics ?? []) {

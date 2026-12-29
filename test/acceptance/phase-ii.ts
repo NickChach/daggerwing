@@ -373,6 +373,87 @@ const contractPolicy = {
 };
 const completeCalls = { local: "satisfied", cycles: "satisfied" } as const;
 const partialCalls = { local: "indeterminate", cycles: "indeterminate" } as const;
+const indirectPolicy = {
+	...contractPolicy,
+	constraints: [
+		{ ...calls, id: "local", scope: "cross-component", from: orders, to: payments },
+		contractPolicy.constraints[1],
+	],
+};
+const alternatives = {
+	[create]: `function choose(flag: boolean) {
+  if (flag) return () => 1;
+  return () => 2;
+}
+export function run(flag: boolean) {
+  const fn = choose(flag);
+  return fn();
+}`,
+	[refund]: 'import "../orders/create"; export function refund() {}',
+};
+check(5, "returned alternatives bound cross-component calls but retain internal uncertainty", (lab) => {
+	const { raw } = evaluate(lab, indirectPolicy, { files: alternatives, strict: true }, completeCalls);
+	const graph = read(raw);
+	assert.equal(graph.callImplementations.length, 1);
+	const group = graph.callImplementations[0];
+	assert.partialDeepStrictEqual(group, {
+		file: create, line: 7, column: 10, basis: "return-values", resolution: "alternatives", exhaustive: true,
+	});
+	assert.deepEqual(group.candidates.map((c: Row) => [c.file, c.line]), [[create, 2], [create, 3]]);
+	const constraints = [
+		{ ...calls, id: "internal", scope: "internal", from: { name: "run" }, to: { name: "choose::<return>" } },
+		{ ...calls, id: "other", from: { name: "run" }, to: { name: "run" } },
+	];
+	const { r } = evaluate(lab, { ...pairPolicy, constraints }, {
+		files: alternatives, response: reordered(raw), strict: true, code: 3,
+	}, { internal: "indeterminate", other: "satisfied" });
+	gap(r, "internal", { line: 7, implementation: { exhaustive: true, candidates: group.candidates } });
+});
+check(5, "private callback suppliers are exhaustive within Orders", (lab) => {
+	const files = {
+		...alternatives,
+		[create]: "function apply(cb: () => void) { cb(); }\nexport function run() { apply(() => 1); apply(() => 2); }",
+	};
+	const { raw } = evaluate(lab, indirectPolicy, { files, strict: true }, completeCalls);
+	const group = read(raw).callImplementations.find((g: Row) => g.basis === "parameter-suppliers");
+	assert.partialDeepStrictEqual(group, { file: create, exhaustive: true, resolution: "alternatives" });
+	assert.deepEqual(group.candidates.map((c: Row) => c.file), [create, create]);
+});
+check(5, "partial, absent and mismatched groups cannot rule out Payments", (lab) => {
+	const { raw } = lab.invoke(indirectPolicy, { files: alternatives, args: ["-inspect"] });
+	const response = reordered(raw);
+	const [group] = response.callImplementations;
+	const limited = { ...group, resolution: "partial", exhaustive: false, limitations: ["unknown-caller"] };
+	for (const groups of [[limited], [], [{ ...group, endColumn: group.endColumn + 2 }], [{ ...group, from: group.candidates[0].id }]]) {
+		response.callImplementations = groups;
+		const { r } = evaluate(lab, indirectPolicy, { files: alternatives, response, strict: true, code: 3 }, partialCalls);
+		for (const result of r.results) {
+			assert.equal(result.unresolved.length, 1);
+			const evidence = result.unresolved[0].implementation;
+			if (groups[0] === limited) assert.partialDeepStrictEqual(evidence, {
+				resolution: "partial", exhaustive: false, limitations: ["unknown-caller"], candidates: group.candidates,
+			});
+			else assert.equal(evidence, undefined);
+		}
+	}
+});
+check(5, "possible cross-component implementations never become confirmed edges", (lab) => {
+	const { raw } = lab.invoke(indirectPolicy, { files: alternatives, args: ["-inspect"] });
+	const response = reordered(raw);
+	const group = response.callImplementations[0];
+	const { id, file, line, column } = response.nodes.find((n: Row) => n.name === "refund");
+	const other = { id, file, line, column };
+	const local = group.candidates[0];
+	for (const candidates of [[other, local], [local, other], [other]]) {
+		group.candidates = candidates;
+		group.resolution = candidates.length === 1 ? "resolved" : "alternatives";
+		const { r } = evaluate(lab, indirectPolicy, { files: alternatives, response, strict: true, code: 3 }, partialCalls);
+		for (const result of r.results) {
+			assert.equal(result.unresolved.length, 1);
+			assert.deepEqual(result.unresolved[0].implementation.candidates, candidates.length === 1 ? [other] : [local, other]);
+		}
+	}
+});
 const callback = "export function run(cb: () => void) { cb(); }";
 function contractFiles(source: string) {
 	return {

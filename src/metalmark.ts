@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { z } from "zod";
 import {
-	callBases, callDestinations, elementKinds, relationshipKinds, signatureOrigins, type Diagnostic, type Graph,
+	callBases, callDestinations, callKey, elementKinds, relationshipKinds, signatureOrigins, type Diagnostic, type Graph,
 } from "./model.ts";
 
 const name = z.string().min(1);
@@ -29,6 +29,8 @@ const signature = z.object({
 const callEvidence = z.object({
 	...provider,
 	basis: z.enum(callBases),
+	global: name.optional(),
+	wellKnownSymbol: name.optional(),
 	declaration: z.object(location).optional(),
 	signature: signature.optional(),
 	signatureCandidates: z.array(signature).min(1).optional(),
@@ -41,7 +43,7 @@ const unresolved = z.discriminatedUnion("kind", [
 		specifier: z.string().optional(),
 		reason: z.enum(["computed-specifier", "unresolved-module", "relative-path", "unknown-package"]),
 	}),
-	z.looseObject({
+	z.object({
 		...site,
 		kind: z.literal("CALLS"),
 		endLine: coordinate,
@@ -51,6 +53,22 @@ const unresolved = z.discriminatedUnion("kind", [
 		evidence: callEvidence.optional(),
 	}),
 ]);
+const implementation = z.object({
+	...site, endLine: coordinate, endColumn: coordinate,
+	basis: z.enum(["return-values", "parameter-suppliers", "conditional", "value-binding"]),
+	resolution: z.enum(["resolved", "alternatives", "partial", "unknown"]),
+	exhaustive: z.boolean(),
+	candidates: z.array(z.object({ id: name, ...location })),
+	limitations: z.array(name).optional(),
+}).refine((group) => {
+	const count = group.candidates.length;
+	if (group.endLine < group.line || (group.endLine === group.line && group.endColumn <= group.column)) return false;
+	if (new Set(group.candidates.map((c) => c.id)).size !== count) return false;
+	if (group.exhaustive) {
+		return !group.limitations?.length && count > 0 && group.resolution === (count === 1 ? "resolved" : "alternatives");
+	}
+	return group.resolution === (count ? "partial" : "unknown");
+});
 const evidence = z.looseObject({
 	...location,
 	import: z
@@ -71,6 +89,7 @@ const graph = z
 		nodes: z.array(node),
 		edges: z.array(edge),
 		unresolved: z.array(unresolved),
+		callImplementations: z.array(implementation).optional(),
 		diagnostics: z.array(diagnostic).optional(),
 	})
 	.refine((g) => {
@@ -83,6 +102,18 @@ const graph = z
 		if (g.nodes.some((n) => n.kind !== "file" && n.file !== undefined && !files.has(n.file))) return false;
 		const nodes = new Map(g.nodes.map((n) => [n.id, n]));
 		if (nodes.size !== g.nodes.length) return false;
+		const calls = new Set<string>();
+		for (const group of g.callImplementations ?? []) {
+			const key = callKey(group);
+			if (calls.has(key) || !files.has(group.file)) return false;
+			calls.add(key);
+			if (group.from && nodes.get(group.from)?.file !== group.file && group.from !== "file:" + group.file) return false;
+			for (const candidate of group.candidates) {
+				const target = nodes.get(candidate.id);
+				if (!target || target.file !== candidate.file || target.line !== candidate.line ||
+					target.column !== candidate.column || !["function", "method", "variable", "property", "class"].includes(target.kind)) return false;
+			}
+		}
 		for (const edge of g.edges) {
 			const source = nodes.get(edge.from);
 			if (!source || !nodes.has(edge.to)) return false;

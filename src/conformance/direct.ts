@@ -131,12 +131,13 @@ export function direct(rule: Rule, policy: Policy, index: EvidenceIndex) {
 		}
 		return callbacks.get(key);
 	}
-	for (const { source, site, targetFile } of index.unresolved) {
+	for (const { source, site, targetFile, candidates } of index.unresolved) {
 		if (!matches(site.kind, site.kind === "IMPORTS" ? site.importKind : undefined)) continue;
 		const unsupported = site.kind === "CALLS" && site.reason === "unsupported-scope";
 		if (!sources.has(source) && !(unsupported && [...sources.keys()].some((s) => s.record === source.record))) continue;
 		let relevant;
 		if (site.kind === "IMPORTS") relevant = importGap(rule, policy, source, site);
+		else if (candidates) relevant = candidates.some((target) => rejects(source, target) !== false);
 		else if (site.destination === "project-local") {
 			relevant = targetFile ? localCallGap(rule, source, targetFile)
 				: index.elements.some((e) => e.kind === "file" && e.record && localCallGap(rule, source, e));
