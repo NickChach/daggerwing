@@ -18,7 +18,7 @@
 		"test:watch": "vitest --watch --maxWorkers=2"
 	},
 	"dependencies": {
-		"metalmark": "0.7.0",
+		"metalmark": "0.7.1",
 		"zod": "4.6.7"
 	},
 	"devDependencies": {
