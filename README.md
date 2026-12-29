@@ -59,7 +59,7 @@ The npm preview covers policy validation, project inspection and architectural c
 between previews. Static analysis can leave dependencies unresolved, particularly calls through runtime values.
 Read the [coverage guidance](#check-architectural-conformance) before making a check mandatory in CI.
 
-Once the preview is published, try `npx daggerwing@preview -help` or install it in the TypeScript project you want to check.
+Try `npx daggerwing@preview -help` or install the preview in the TypeScript project you want to check.
 The package includes the CLI and editor schema. npm installs the matching Metalmark version as a dependency.
 
 ```sh
@@ -68,7 +68,7 @@ DAGGERWING="$PWD/node_modules/.bin/daggerwing"
 "$DAGGERWING" -help
 ```
 
-The examples use the `DAGGERWING` variable in the same shell. Until publication, use the [source build](#build-from-source).
+The examples use the `DAGGERWING` variable in the same shell.
 
 ## Build from source
 
