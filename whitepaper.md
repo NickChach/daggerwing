@@ -2,7 +2,7 @@
 
 ## Architectural conformance and change analysis for TypeScript
 
-**Technical whitepaper · Design draft · December 2026**
+**Technical whitepaper · v0.1.0 · Design draft · December 2026**
 
 ## Abstract
 

@@ -2,3 +2,4 @@
 /dist/
 /coverage/
 *.tsbuildinfo
+/.daggerwing-build-*/

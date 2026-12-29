@@ -8,6 +8,7 @@ provides the public entry points its consumers expect.
 
 - [Features](#features)
 - [Requirements](#requirements)
+- [Install the preview](#install-the-preview)
 - [Build from source](#build-from-source)
 - [Quick start](#quick-start)
 - [Using Daggerwing with AI coding agents](#using-daggerwing-with-ai-coding-agents)
@@ -52,6 +53,23 @@ See the [technical whitepaper](whitepaper.md) for the architecture and roadmap.
 - Keep npm optional dependencies enabled. The TypeScript compiler uses a native executable for your platform.
 - To inspect or check a project, install its dependencies and make sure its TypeScript configuration includes the files you want to check.
 
+## Install the preview
+
+The npm preview covers policy validation, project inspection and architectural checks. CLI options and report formats may change
+between previews. Static analysis can leave dependencies unresolved, particularly calls through runtime values.
+Read the [coverage guidance](#check-architectural-conformance) before making a check mandatory in CI.
+
+Once the preview is published, try `npx daggerwing@preview -help` or install it in the TypeScript project you want to check.
+The package includes the CLI and editor schema. npm installs the matching Metalmark version as a dependency.
+
+```sh
+npm install --save-dev daggerwing@preview
+DAGGERWING="$PWD/node_modules/.bin/daggerwing"
+"$DAGGERWING" -help
+```
+
+The examples use the `DAGGERWING` variable in the same shell. Until publication, use the [source build](#build-from-source).
+
 ## Build from source
 
 Run these commands from the Daggerwing repository root. If you use nvm, run `nvm use` first to select the pinned Node.js version.
@@ -67,7 +85,30 @@ run the same executable from different projects in this shell.
 
 ## Quick start
 
-Try the bundled [Commerce project](test/acceptance/commerce) from the Daggerwing repository root.
+From your TypeScript project root, create a `daggerwing.json` beside `tsconfig.json`. This example assigns every file under
+`src/` to one component. It checks ownership only. Adapt the path to your project.
+
+```json
+{
+  "version": 1,
+  "scope": { "include": ["src/**"], "unassigned": "error" },
+  "components": { "app": { "include": ["src/**"] } },
+  "constraints": []
+}
+```
+
+```sh
+"$DAGGERWING" -validate
+"$DAGGERWING" -inspect -strict
+```
+
+Check that the report includes the files you expect. Then [split the project into components](#write-your-first-policy)
+and [define constraints](#define-constraints) before running `"$DAGGERWING" -check -strict`.
+
+### Try the Commerce example
+
+With a source checkout, try the [Commerce project](https://github.com/NickChach/daggerwing/tree/main/test/acceptance/commerce)
+from the Daggerwing repository root.
 
 ```sh
 cd test/acceptance/commerce
@@ -424,8 +465,9 @@ its entry points in one place.
 
 ### Editor support
 
-To enable completion and structural validation, copy `dist/daggerwing.schema.json` alongside your policy and add
-`"$schema": "./daggerwing.schema.json"` at the top level. The CLI ignores this hint. Run `-validate` to check references and
+For a local npm installation, add `"$schema": "./node_modules/daggerwing/dist/daggerwing.schema.json"` at the top level of
+`daggerwing.json` to enable completion and structural validation. For a source build, copy `dist/daggerwing.schema.json`
+alongside your policy and use `"$schema": "./daggerwing.schema.json"`. The CLI ignores this hint. Run `-validate` to check references and
 endpoint compatibility, then `-inspect` to check the policy against the project.
 
 ## CLI reference
@@ -564,3 +606,11 @@ From the repository root, run `npm run typecheck` and `npm test`. Use `npm run t
 
 Run `npm run audit -- phase-i` and `npm run audit -- phase-ii` for the [acceptance suites](test/acceptance/README.md).
 Each builds a fresh copy of the CLI and checks the corresponding criteria in the [technical whitepaper](whitepaper.md).
+
+Run `npm run test:install` to pack the CLI, install the tarball in a temporary Commerce project and verify both a passing check
+and a forbidden import. Packing checks the release version against the lockfile and whitepaper, then rebuilds the CLI and schema.
+The GitHub Actions workflow runs tests only. Publishing is a separate manual step.
+
+## Licence
+
+[MIT](LICENSE)

@@ -1,0 +1,54 @@
+name: Daggerwing tests
+
+on:
+    push:
+        branches: [main, dev]
+    pull_request:
+        branches: [main]
+    workflow_dispatch:
+
+concurrency:
+    group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+    cancel-in-progress: true
+
+permissions:
+    contents: read
+
+jobs:
+    test:
+        runs-on: ubuntu-latest
+        env:
+            FULL_CHECKS: ${{ github.event_name != 'push' || github.ref != 'refs/heads/dev' }}
+        steps:
+            - uses: actions/checkout@v7
+              with:
+                  persist-credentials: false
+            - uses: actions/setup-node@v7
+              with:
+                  node-version-file: .nvmrc
+            - run: node scripts/check-versions.mjs
+            - run: npm ci
+            - run: npm run typecheck
+            - run: npm test
+            - run: npm run build
+            - run: dist/cli.js -check -strict
+            - name: Run both acceptance suites
+              if: env.FULL_CHECKS == 'true'
+              run: |
+                  npm run audit -- phase-i
+                  npm run audit -- phase-ii
+
+    fresh-install:
+        name: Fresh npm installation
+        if: github.event_name != 'push' || github.ref != 'refs/heads/dev'
+        runs-on: ubuntu-latest
+        timeout-minutes: 10
+        steps:
+            - uses: actions/checkout@v7
+              with:
+                  persist-credentials: false
+            - uses: actions/setup-node@v7
+              with:
+                  node-version-file: .nvmrc
+            - run: npm ci
+            - run: npm run test:install

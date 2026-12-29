@@ -1,8 +1,36 @@
 {
 	"name": "daggerwing",
-	"version": "0.0.0",
-	"private": true,
-	"description": "Architectural conformance and change analysis for TypeScript",
+	"version": "0.1.0",
+	"private": false,
+	"description": "Check TypeScript projects against architecture policies for ownership, interfaces and dependencies.",
+	"publishConfig": {
+		"tag": "preview"
+	},
+	"author": {
+		"name": "Nikolaos Chachlioutis",
+		"url": "https://github.com/NickChach"
+	},
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/NickChach/daggerwing.git"
+	},
+	"homepage": "https://github.com/NickChach/daggerwing#readme",
+	"bugs": {
+		"url": "https://github.com/NickChach/daggerwing/issues"
+	},
+	"license": "MIT",
+	"keywords": [
+		"typescript",
+		"architecture-as-code",
+		"architecture-change-analysis",
+		"architecture-conformance",
+		"architectural-boundaries"
+	],
+	"files": [
+		"dist/**/*.js",
+		"dist/daggerwing.schema.json",
+		"whitepaper.md"
+	],
 	"type": "module",
 	"engines": {
 		"node": ">=26.15.1 <27"
@@ -12,10 +40,12 @@
 	],
 	"scripts": {
 		"audit": "node test/acceptance/audit.ts",
-		"build": "tsc -p tsconfig.json && node scripts/build.mjs",
+		"build": "node scripts/build.mjs",
 		"typecheck": "tsc -p test/tsconfig.json",
 		"test": "vitest run --maxWorkers=2",
-		"test:watch": "vitest --watch --maxWorkers=2"
+		"test:watch": "vitest --watch --maxWorkers=2",
+		"prepack": "node scripts/check-versions.mjs && npm run build 1>&2",
+		"test:install": "node test/acceptance/fresh-install.mjs"
 	},
 	"dependencies": {
 		"metalmark": "0.7.1",
