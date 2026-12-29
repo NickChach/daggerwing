@@ -138,6 +138,11 @@ To try Daggerwing on your own project, change to its root directory and [write y
 
 ## Using Daggerwing with AI coding agents
 
+If your agent supports skills, install the [Daggerwing skill](https://github.com/NickChach/nc-stack/tree/main/skills/daggerwing) from
+nc-stack. It teaches the agent how to write and validate a `daggerwing.json` policy, from assigning files to components to defining
+public entry points and dependency rules. The agent can also use an existing policy to decide where code belongs and check proposed
+dependencies. See the [setup instructions and example prompt](https://github.com/NickChach/nc-stack#daggerwing-setup).
+
 An agent with terminal access can inspect the project before and after a change. For example, ask it to check where a new payment provider
 belongs before it creates the file.
 
