@@ -37,7 +37,7 @@ export function projects(root: string) {
 		const files: string[] = raw.sourceFiles.map(rebase).sort();
 		assert.deepEqual(files, expected.toSorted());
 		const nodes = new Map<string, Row>(raw.nodes.map((node: Row) => [node.id, node]));
-		const resolutions = raw.edges.filter((edge: Row) => edge.kind === "IMPORTS").flatMap((edge: Row) =>
+		const resolutions: [string, string, string][] = raw.edges.filter((edge: Row) => edge.kind === "IMPORTS").flatMap((edge: Row) =>
 			edge.evidence.map((site: Row) => {
 				assert.equal(site.file, nodes.get(edge.from)?.file);
 				assert.equal(site.import.resolution, "typescript");

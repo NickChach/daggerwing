@@ -10,6 +10,19 @@ import { backend, call, callPolicy, conflicting, cycle, dependency, failure, imp
 
 const historical = { missing: "satisfied", packageFirst: "indeterminate", moduleFirst: "satisfied" } as const;
 const corrected = { missing: "indeterminate", packageFirst: "indeterminate", moduleFirst: "indeterminate" } as const;
+
+// Each fixture contains only edges of one known ring. A project can witness
+// the ring exactly when it occurs in every edge's support set.
+function support(ring: string[], graphs: Record<string, { from: string; to: string }[]>) {
+	const sets = ring.map((from, i) => {
+		const to = ring[(i + 1) % ring.length];
+		return new Set(Object.keys(graphs).filter(project =>
+			graphs[project].some(edge => edge.from === from && edge.to === to)));
+	});
+	const witnesses = Object.keys(graphs).filter(project => sets.every(set => set.has(project)));
+	return { sets, witnesses: new Set(witnesses) };
+}
+
 export async function baseline(args: string[]) {
 	const mode = args[0] ?? "historical";
 	assert.ok(["historical", "corrected"].includes(mode) && args.length <= 1);
@@ -35,15 +48,17 @@ export async function baseline(args: string[]) {
 			components: { orders: { include: ["orders/**"] }, payments: { include: ["payments/**"] } },
 			constraints: [cycle],
 		};
-		function pairs(records: string[][]) {
+		function pairs(records: typeof a.resolutions) {
 			return records.filter(([file]) => file !== "shared.ts")
-				.map(([from, , to]) => [from.split("/")[0], to.split("/")[0]]).sort();
+				.map(([from, , to]) => ({ from: from.split("/")[0], to: to.split("/")[0] }));
 		}
-		const ring = [["orders", "payments"], ["payments", "orders"]];
-		assert.deepEqual(pairs(a.resolutions), [ring[0]]);
-		assert.deepEqual(pairs(b.resolutions), [ring[1]]);
-		assert.deepEqual(pairs([...a.resolutions, ...b.resolutions]), ring);
-		assert.deepEqual(pairs(positive.resolutions), ring);
+		const ring = ["orders", "payments"];
+		const split = { A: pairs(a.resolutions), B: pairs(b.resolutions) };
+		const observed = support(ring, split);
+		assert.deepEqual(observed.sets, [new Set(["A"]), new Set(["B"])]);
+		assert.equal(observed.witnesses.size, 0);
+		assert.deepEqual(support(ring, { union: [...split.A, ...split.B] }).witnesses, new Set(["union"]));
+		assert.deepEqual(support(ring, { ...split, A: pairs(positive.resolutions) }).witnesses, new Set(["A"]));
 		for (const [project, response] of [["a/tsconfig.json", a.raw], ["b/tsconfig.json", b.raw]] as const) {
 			evaluate(lab, { ...policy, project }, { project, response, strict: true }, { cycles: "satisfied" });
 		}
@@ -62,11 +77,13 @@ export async function baseline(args: string[]) {
 			components: { a: { include: ["a.ts"] }, b: { include: ["b.ts"] }, c: { include: ["c.ts"] } },
 		};
 		const ab = dependency("a.ts", "b.ts"), bc = dependency("b.ts", "c.ts"), ca = dependency("c.ts", "a.ts");
-		const graphs = [[ab, bc], [bc, ca], [ca, ab]];
-		const union = [...new Set(graphs.flat())];
-		assert.deepEqual(union.map(e => [e.from, e.to]), [["a.ts", "b.ts"], ["b.ts", "c.ts"], ["c.ts", "a.ts"]]);
-		for (const edge of union) assert.equal(graphs.filter(g => g.includes(edge)).length, 2);
-		for (const edges of graphs) {
+		const graphs = { A: [ab, bc], B: [bc, ca], C: [ca, ab] };
+		const { sets, witnesses } = support(files, graphs);
+		assert.deepEqual(sets, [new Set(["A", "C"]), new Set(["A", "B"]), new Set(["B", "C"])]);
+		assert.equal(witnesses.size, 0);
+		const union = [...new Set(Object.values(graphs).flat())];
+		assert.deepEqual(support(files, { union }).witnesses, new Set(["union"]));
+		for (const edges of Object.values(graphs)) {
 			assert.equal(edges.length, 2);
 			evaluate(lab, policy, { response: { ...inventory(files), edges }, strict: true }, { cycles: "satisfied" });
 		}
@@ -74,21 +91,34 @@ export async function baseline(args: string[]) {
 			response: { ...inventory(files), edges: union }, strict: true, code: 1,
 		}, { cycles: "cycle" });
 		assert.deepEqual(r.findings[0].members, ["a", "b", "c"]);
+		assert.deepEqual(r.findings[0].witness.map(({ from, to }: Row) => [from, to]),
+			[["a", "b"], ["b", "c"], ["c", "a"]]);
 	});
 
 	await test("MP-47: a missing referenced source leaves a usable partial inventory", () => {
 		const file = "src/index.ts";
-		const files = { [file]: '/// <reference path="./missing.d.ts" />\nexport {};' };
+		const files = { [file]: '/// <reference path="./missing.ts" />\nexport {};' };
 		const { r, raw } = lab.run(minimal, { files, args: ["-inspect", "-strict"], code: 3 });
 		const data = read(raw);
 		assert.deepEqual(data.sourceFiles, [file]);
 		const missing = data.diagnostics.find((d: Row) => d.code === "TS6053");
-		assert.match(missing.message, /missing\.d\.ts/);
+		assert.match(missing.message, /missing\.ts/);
 		assert.equal(r.summary.assignedFiles, 1);
 		assert.deepEqual(r.diagnostics.find((d: Row) => d.origin?.code === "TS6053").origin, missing);
 		assert.ok(r.diagnostics.some((d: Row) => d.coverageGap));
 		const { configPath, ...response } = data;
-		lab.inspect(minimal, response);
+		const ordinary = lab.inspect(minimal, response);
+		assert.deepEqual(ordinary.summary, r.summary);
+		assert.deepEqual(ordinary.diagnostics, r.diagnostics);
+
+		const repaired = lab.run(minimal, {
+			files: { ...files, "src/missing.ts": "export {};" }, args: ["-inspect", "-strict"],
+		});
+		const complete = read(repaired.raw);
+		assert.deepEqual(complete.sourceFiles.toSorted(), [file, "src/missing.ts"]);
+		assert.deepEqual(complete.diagnostics ?? [], []);
+		assert.equal(repaired.r.summary.assignedFiles, 2);
+		assert.deepEqual(repaired.r.diagnostics, []);
 	});
 
 	for (const selection of [{}, { project: "./tsconfig.json" }]) {

@@ -32,11 +32,12 @@ jobs:
             - run: npm test
             - run: npm run build
             - run: dist/cli.js -check -strict
-            - name: Run both acceptance suites
+            - name: Run acceptance suites
               if: env.FULL_CHECKS == 'true'
               run: |
                   npm run audit -- phase-i
                   npm run audit -- phase-ii
+                  npm run audit -- multi-project
 
     fresh-install:
         name: Fresh npm installation

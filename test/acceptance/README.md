@@ -67,7 +67,8 @@ The following details are provisional test conventions for the parts of
 
 ## Multi-project Phase I (DAG-2)
 
-Run `npm run audit -- multi-project` from the repository root. The
+Run `npm run audit -- multi-project` from the repository root. Full CI
+runs this baseline alongside the Phase I and Phase II audits. The
 [contract](multi-project/contract.md) maps MP-01 through MP-94 to future
 assertions. This audit checks that map and establishes the following fixtures
 before plural selection is available.
@@ -78,8 +79,15 @@ before plural selection is available.
 - MP-37 checks three controlled graphs and deliberately replays their union
   as a single graph to expose the invented cycle.
 - MP-47 uses a real missing reference to check partial inventory diagnostics.
+  Restoring the referenced source must clear the gap and add one assigned file.
 - MP-63, MP-88 and MP-94 capture historical strict outcomes and controls
   with default and explicit single-project selection.
+
+For MP-36 and MP-37 the audit independently lists which projects supply each
+edge of the expected cycle. Only a project present in every list can support
+the whole cycle. Both split fixtures fail that test even though combining the
+edges would close the cycle. The positive control identifies A as the sole
+witness before checking the CLI's evidence.
 
 Run `npm run audit -- multi-project corrected` to apply the corrected
 expectations to the same inputs. Before the evaluator fixes, expect four
