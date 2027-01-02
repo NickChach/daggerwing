@@ -95,8 +95,23 @@ witness before checking the CLI's evidence.
 
 The default audit includes DAG-3 and keeps the historical missing-mapper
 expectation. Run `npm run audit -- multi-project corrected` to apply the
-DAG-4 expectation too. Until DAG-4 lands, only the two missing Backend
-mapper cases should fail in that mode.
+DAG-4 expectations too.
+
+## Single-project call coverage (DAG-4)
+
+Run `npm run audit -- multi-project dag-4` for the focused acceptance tests.
+This mode and `corrected` exercise the proposed behaviour before implementation.
+The default audit retains the historical MP-63 result.
+
+- MP-63 and MP-94 separate missing callers from missing destinations. The
+  explicit `project` cases record the single-project half of MP-84.
+- The unindexed declaration cases change only whether `vendor/other.ts` is in
+  `sourceFiles`. Its path limits both forbidden calls and possible cycles.
+- MP-76 compares exhaustive and partial local candidate evidence. MP-91
+  checks mixed selector counts with and without an eligible caller.
+
+See the [contract](multi-project/contract.md#historical-changes) for the
+expected changes to version 1 reports.
 
 ## Single-project evidence reconciliation (DAG-3)
 

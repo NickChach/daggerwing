@@ -155,6 +155,11 @@ result so the user can decide which configuration, import or coverage problem to
 | MP-63 with missing Backend mapping | 0, satisfied and complete, spurious `EMPTY_SELECTION` | 3, indeterminate and partial, retain the call and mapper diagnostic, suppress `EMPTY_SELECTION` |
 | MP-63 with complete empty Backend | 0, satisfied and complete | Unchanged |
 | MP-63 with a possible callable | 3, indeterminate and partial | Unchanged |
+| MP-63 missing caller mapping or missing target mapping without a call | Spurious `EMPTY_SELECTION` | Suppress the unsupported diagnostic. Keep exit 3 for a potentially hidden caller and exit 0 for a destination gap alone |
+| Unindexed declaration in `vendor/other.ts` outside the inventory, matching file rule | 0, satisfied and complete | 3, indeterminate and partial, retain the exact site as when inventoried. Neither case proves an empty target |
+| Same absent declaration, unrelated Backend target or Backend return path | 3, indeterminate and partial | 0, satisfied and complete. The known path excludes Backend without assigning an owner |
+| MP-63 missing Backend mapping with a return import | 3, partial cycle coverage without the call site | Retain the possible closing call without reporting a confirmed cycle |
+| MP-76 partial candidates or MP-91 mixed counts with an open call and missing Backend mapping | 0, satisfied and complete | 3, indeterminate and partial. Exhaustive exclusion or no eligible source still exits 0 |
 | MP-88 with package reason first | 3, both rules indeterminate and partial | Same verdicts, retain the distinct alternatives |
 | MP-88 with module reason first | 0, both rules satisfied and complete | 3, same evidence and decisions as the opposite order |
 | MP-88 with only the package reason | 0, both rules satisfied and complete | Unchanged |

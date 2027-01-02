@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { instrument, Lab, minimal, prepare, read, type Row } from "../harness.ts";
 import { evaluate, gap } from "../conformance.ts";
+import { callCoverage } from "./call-coverage.ts";
 import { projects } from "./compiler.ts";
 import { backend, call, callPolicy, conflicting, cycle, dependency, failure, importPolicy, inventory, unknown, unresolved } from "./fixtures.ts";
 import { reconciliation } from "./reconciliation.ts";
@@ -23,14 +24,16 @@ function support(ring: string[], graphs: Record<string, { from: string; to: stri
 
 export async function baseline(args: string[]) {
 	const mode = args[0] ?? "historical";
-	assert.ok(["historical", "corrected", "dag-3"].includes(mode) && args.length <= 1);
+	assert.ok(["historical", "corrected", "dag-3", "dag-4"].includes(mode) && args.length <= 1);
 	using temp = mkdtempDisposableSync(join(tmpdir(), "daggerwing-mp-"));
 	const lab = new Lab(temp.path, instrument(temp.path, prepare(temp.path)));
+	if (mode !== "dag-3") await backendCoverage(lab, mode);
+	if (mode !== "historical" && mode !== "dag-3") await callCoverage(lab);
+	if (mode === "dag-4") return;
 	await importOrders(lab);
 	await reconciliation(lab);
 	if (mode === "dag-3") return;
 
-	const missing = mode === "historical" ? "satisfied" : "indeterminate";
 	const contract = readFileSync(join(import.meta.dirname, "contract.md"), "utf8");
 	await test("MP-01–94 each have a fixture, assertion level and expectation", () => {
 		const rows = contract.split("\n").filter(line => /^\| MP-\d+ \|/.test(line));
@@ -121,11 +124,14 @@ export async function baseline(args: string[]) {
 		assert.equal(repaired.r.summary.assignedFiles, 2);
 		assert.deepEqual(repaired.r.diagnostics, []);
 	});
+}
 
+async function backendCoverage(lab: Lab, mode: string) {
+	const missing = mode === "historical" ? "satisfied" : "indeterminate";
 	for (const selection of [{}, { project: "./tsconfig.json" }]) {
 		const label = selection.project ? "singular" : "default";
 		for (const state of ["missing", "empty", "callable"] as const) {
-			await test("MP-63/94 " + mode + " " + label + " Backend " + state, () => {
+			await test("MP-63/84/94 " + mode + " " + label + " Backend " + state, () => {
 				const response = backend(state);
 				const policy = { ...callPolicy, ...selection };
 				const inspection = lab.inspect(policy, response, 0, true);
