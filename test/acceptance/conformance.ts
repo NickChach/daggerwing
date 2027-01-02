@@ -3,7 +3,7 @@ import { type Lab, type Options, type Row } from "./harness.ts";
 
 type Site = [file: string, line: number, column: number, relationship: string];
 type Expected = Record<string, "satisfied" | "not-applicable" | "indeterminate" | "cycle" | Site[]>;
-type CheckOptions = Pick<Options, "commerce" | "files" | "response" | "fail" | "code"> & {
+type CheckOptions = Pick<Options, "commerce" | "files" | "response" | "project" | "fail" | "code"> & {
 	strict?: boolean;
 	partial?: string[];
 };

@@ -11,7 +11,7 @@ const phaseIICounts = [4, 4, 2, 3, 22, 7];
 async function audit() {
 	const phase = process.argv[2];
 	if (process.argv.length !== 3 || (phase !== "phase-i" && phase !== "phase-ii")) {
-		console.error("Usage: npm run audit -- phase-i | phase-ii");
+		console.error("Usage: npm run audit -- phase-i | phase-ii | multi-project [corrected]");
 		return 1;
 	}
 	const first = phase === "phase-i";
@@ -54,4 +54,7 @@ async function audit() {
 	console.log(passed + "/" + cases.length + " required cases passed");
 	return passed === cases.length ? 0 : 1;
 }
-process.exitCode = await audit();
+if (process.argv[2] === "multi-project") {
+	const { baseline } = await import("./multi-project/baseline.ts");
+	await baseline(process.argv.slice(3));
+} else process.exitCode = await audit();

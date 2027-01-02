@@ -64,3 +64,25 @@ The following details are provisional test conventions for the parts of
 - Appending `-human` prints text to stdout with each rule's ID, severity and
   outcome on one line and source locations in `file:line:column` form. The
   audit compares both renderings in the same project with the same exit code.
+
+## Multi-project Phase I (DAG-2)
+
+Run `npm run audit -- multi-project` from the repository root. The
+[contract](multi-project/contract.md) maps MP-01 through MP-94 to future
+assertions. This audit checks that map and establishes the following fixtures
+before plural selection is available.
+
+- MP-10, MP-20, MP-35 and MP-36 run Metalmark on two configurations and
+  verify the inventories and import resolutions before replaying each graph
+  through the single-project CLI. Adding the return source to A closes a cycle.
+- MP-37 checks three controlled graphs and deliberately replays their union
+  as a single graph to expose the invented cycle.
+- MP-47 uses a real missing reference to check partial inventory diagnostics.
+- MP-63, MP-88 and MP-94 capture historical strict outcomes and controls
+  with default and explicit single-project selection.
+
+Run `npm run audit -- multi-project corrected` to apply the corrected
+expectations to the same inputs. Before the evaluator fixes, expect four
+failures, one per selection form for the missing Backend mapper and the
+module-first import order. As each defect is fixed, promote its corrected
+expectation to the default gate and keep the historical record in the contract.
