@@ -92,7 +92,7 @@ the whole cycle. Both split fixtures fail that test even though combining the
 edges would close the cycle. The positive control identifies A as the sole
 witness before checking the CLI's evidence.
 
-The default audit includes DAG-3 through DAG-6. The explicit `corrected` mode
+The default audit includes DAG-3 through DAG-7. The explicit `corrected` mode
 runs the same suite.
 
 ## Single-project call coverage (DAG-4)
@@ -160,3 +160,23 @@ ordered `projects` array. Each outcome carries its normalised `project`,
 its own `diagnostics` and a `graph` only when usable. Adapt the helper if
 the internal representation differs. The tests do not require rendered
 aggregate reports, mapping or rule evaluation.
+
+## Shared inventory and destination bindings (DAG-7)
+
+Run `npm run audit -- multi-project dag-7` for the mapping assertions of
+MP-09–18, MP-34, MP-57, MP-61–62, MP-67, MP-75 and MP-85–86. The suite
+uses the real compiler overlap fixture and injects recorded graphs through
+Application for controlled identity, classification and gap cases. Single-project
+controls check the collision and gap fixtures before requiring shared mapping.
+
+The `map` helper in `multi-project/bindings.ts` assumes an in-memory
+`run(...).mapping` with aggregate files, summary, members, classification
+totals and diagnostics. Each file lists its project memberships. The
+`projects` map supplies local source records, members, gaps and a
+`destination(nodeId, site)` lookup for each context. The tests expect a
+confirmed file destination to carry its rebased path, membership state,
+binding and relevant gap projects. Guesses and packages have no confirmed
+file destination. Adapt the helper if the internal representation differs.
+
+MP-67 checks that the clean project can still bind the target independently.
+Rule verdicts, aggregate exits and version 2 rendering belong to later tickets.

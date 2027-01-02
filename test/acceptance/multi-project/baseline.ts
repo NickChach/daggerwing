@@ -9,6 +9,7 @@ import { callCoverage } from "./call-coverage.ts";
 import { projects } from "./compiler.ts";
 import { backend, call, callPolicy, conflicting, cycle, dependency, failure, importPolicy, inventory, unknown, unresolved } from "./fixtures.ts";
 import { reconciliation } from "./reconciliation.ts";
+import { bindings } from "./bindings.ts";
 import { collection } from "./collection.ts";
 import { selection } from "./selection.ts";
 
@@ -26,9 +27,11 @@ function support(ring: string[], graphs: Record<string, { from: string; to: stri
 
 export async function baseline(args: string[]) {
 	const mode = args[0] ?? "corrected";
-	assert.ok(["corrected", "dag-3", "dag-4", "dag-5", "dag-6"].includes(mode) && args.length <= 1);
+	assert.ok(["corrected", "dag-3", "dag-4", "dag-5", "dag-6", "dag-7"].includes(mode) && args.length <= 1);
 	using temp = mkdtempDisposableSync(join(tmpdir(), "daggerwing-mp-"));
 	const build = prepare(temp.path);
+	if (mode === "dag-7" || mode === "corrected") await bindings(build, temp.path);
+	if (mode === "dag-7") return;
 	const lab = new Lab(temp.path, instrument(temp.path, build));
 	if (mode === "dag-6" || mode === "corrected") await collection(lab, build);
 	if (mode === "dag-6") return;
