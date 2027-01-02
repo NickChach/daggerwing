@@ -356,3 +356,47 @@ test("conflicting local declarations at one call retain only the relevant altern
 	expect(result.findings).toEqual([]);
 	expect(result.results.map((r: { unresolved: unknown[] }) => r.unresolved)).toEqual([[b], [c], [b]]);
 });
+
+function functionCall(target: string): Partial<Graph> {
+	return {
+		sourceFiles: [...new Set(["shared.ts", target])],
+		nodes: [
+			{ id: "f", name: "f", kind: "function", file: "shared.ts" },
+			{ id: "g", name: "g", kind: "function", file: target },
+		],
+		edges: [{ from: "f", to: "g", kind: "CALLS", evidence: [{ file: "shared.ts", line: 2, column: 2 }] }],
+	};
+}
+
+test("a call within one unassigned file cannot cross a component boundary", () => {
+	const rule = { ...imports, id: "cross", scope: "cross-component", relationships: ["CALLS"] };
+	const same = check([rule], functionCall("shared.ts"));
+	expect(same.status).toBe("success");
+	expect(same.results[0]).toMatchObject({ status: "satisfied", coverage: "complete" });
+	const separate = check([rule], functionCall("other.ts"));
+	expect(separate.results[0]).toMatchObject({ status: "indeterminate", coverage: "partial" });
+});
+
+test("same-file selectors use one owner while different files can choose different candidates", () => {
+	const ambiguous = { ...components, a: { include: ["*.ts"] }, b: { include: ["*.ts"] } };
+	const rule = { ...imports, id: "ab", relationships: ["CALLS"], from: { component: "a" }, to: { component: "b" } };
+	const rules = [
+		rule,
+		{ ...rule, id: "allow", type: "allow-only", scope: "all", to: { component: "a" } },
+		{ ...rule, id: "overlap", to: { component: "a" } },
+	];
+	for (const owners of [components, ambiguous]) {
+		const same = check(rules, functionCall("shared.ts"), owners);
+		expect(same.results).toMatchObject([
+			{ constraint: "ab", status: "satisfied", coverage: "complete" },
+			{ constraint: "allow", status: "satisfied", coverage: "complete" },
+			{ constraint: "overlap", status: "indeterminate", coverage: "partial" },
+		]);
+		if (owners === ambiguous) {
+			expect(same.status).toBe("failed");
+			expect(same.diagnostics).toContainEqual(expect.objectContaining({ code: "AMBIGUOUS_OWNER", file: "shared.ts" }));
+		}
+		const separate = check([rule], functionCall("other.ts"), owners);
+		expect(separate.results[0]).toMatchObject({ status: "indeterminate", coverage: "partial" });
+	}
+});

@@ -17,11 +17,27 @@ function scopeOf(scope: string | undefined, source: Endpoint, target: { kind: En
 	if (!scope || scope === "all") return true;
 	const a = source.record?.ownership, b = target.record?.ownership;
 	if (!a || !b) return false;
-	if (a === b && a.state === "ambiguous") return scope === "internal";
+	if (a === b) return scope === "internal";
 	if (!a.candidates.length || !b.candidates.length) return undefined;
 	if (!a.candidates.some((id) => b.candidates.includes(id))) return scope === "cross-component";
 	if (a.state !== "assigned" || b.state !== "assigned") return undefined;
 	return scope === "internal";
+}
+
+// A violation requires the source selector to match. For a target in that
+// same file, only owners compatible with that assumption remain possible.
+function targetMatches(from: Selector, source: Endpoint, to: Selector, target: Parameters<typeof evaluate>[1]) {
+	const record = target.record;
+	const owner = record?.ownership;
+	if (!owner || record !== source.record || owner.state === "assigned" ||
+		!("component" in from && from.component) || !("component" in to && to.component))
+		return evaluate(to, target);
+
+	const selected = alternatives(from.component);
+	const candidates = owner.candidates.length ? owner.candidates.filter(id => selected.includes(id)) : selected;
+	if (!candidates.length) return false;
+	const { component, ...filters } = to;
+	return and(agreement({ ...owner, candidates }, alternatives(component)), evaluate(filters, target));
 }
 
 function predicate(rule: Rule, policy: Policy) {
@@ -35,7 +51,7 @@ function predicate(rule: Rule, policy: Policy) {
 		};
 	}
 	return (source: Endpoint, target: Endpoint): Truth => {
-		const match = evaluate(rule.to, target);
+		const match = targetMatches(rule.from, source, rule.to, target);
 		return and(scopeOf(rule.scope, source, target), rule.type === "forbid" ? match : not(match));
 	};
 }
@@ -48,7 +64,7 @@ function localCallGap(rule: Rule, source: Endpoint, file: { path?: string; recor
 	if ("all" in rule.to) return rule.type === "forbid";
 	const { name, ...selector } = rule.to;
 	return callTargets.some((kind) => {
-		const match = evaluate(selector, { ...file, kind });
+		const match = targetMatches(rule.from, source, selector, { ...file, kind });
 		return rule.type === "forbid" ? match !== false : match !== true || name !== undefined;
 	});
 }
