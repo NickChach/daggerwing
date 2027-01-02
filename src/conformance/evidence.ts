@@ -1,11 +1,12 @@
 import { rebase, type Bindings } from "../mapping.ts";
-import { callKey, compare, type CallSignature, type Endpoint, type Graph, type Location, type Occurrence, type Unresolved } from "../model.ts";
+import { implementationKey, compare, type CallSignature, type Endpoint, type Graph, type Location, type Occurrence, type Unresolved } from "../model.ts";
 import { alternatives, defaultRelationships, type Constraint } from "../policy.ts";
 import { byLocation, identity, reconcile } from "./reconcile.ts";
 
 function byOccurrence(a: Occurrence, b: Occurrence) {
 	return byLocation(a.site, b.site) || compare(a.kind, b.kind) || compare(a.source.id, b.source.id) ||
-		compare(a.target.id, b.target.id) || compare(JSON.stringify(a.site.import ?? null), JSON.stringify(b.site.import ?? null));
+		compare(a.target.id, b.target.id) || (a.site.endLine ?? 0) - (b.site.endLine ?? 0) ||
+		(a.site.endColumn ?? 0) - (b.site.endColumn ?? 0) || compare(JSON.stringify(a.site.import ?? null), JSON.stringify(b.site.import ?? null));
 }
 
 function library(origin: string) {
@@ -70,7 +71,7 @@ export function evidence(root: string, graph: Graph, bindings: Bindings) {
 		occurrences.push({ source, target, kind: edge.kind, site, observations });
 	}
 	occurrences.sort(byOccurrence);
-	const implementations = new Map((graph.callImplementations ?? []).map((group) => [callKey(group), group]));
+	const implementations = new Map((graph.callImplementations ?? []).map((group) => [implementationKey(group, nodes), group]));
 	const unresolved = [];
 	for (const { observations, alternatives } of groups) {
 		for (const site of alternatives.values()) {
@@ -78,10 +79,7 @@ export function evidence(root: string, graph: Graph, bindings: Bindings) {
 			if (!file?.record?.ownership) continue;
 			if (site.kind === "CALLS") {
 				if (!mayHideLocalCall(site)) continue;
-				// Metalmark may supply a file caller for top-level implementation
-				// groups where the unresolved site has no enclosing declaration.
-				const group = implementations.get(callKey(site)) ?? (!site.from
-					? implementations.get(callKey({ ...site, from: file.id })) : undefined);
+				const group = implementations.get(implementationKey(site, nodes));
 				if (group) {
 					const { basis, resolution, exhaustive, limitations } = group;
 					const candidates = group.candidates.map((c) => ({ ...c, file: path(c.file) }))

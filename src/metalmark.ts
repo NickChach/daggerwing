@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { z } from "zod";
 import {
-	callBases, callDestinations, callKey, elementKinds, relationshipKinds, signatureOrigins, type Diagnostic, type Graph,
+	callBases, callDestinations, implementationKey, elementKinds, relationshipKinds, signatureOrigins, type Diagnostic, type Graph,
 } from "./model.ts";
 
 const name = z.string().min(1);
@@ -71,6 +71,8 @@ const implementation = z.object({
 });
 const evidence = z.looseObject({
 	...location,
+	endLine: coordinate.optional(),
+	endColumn: coordinate.optional(),
 	import: z
 		.looseObject({
 			specifier: z.string(),
@@ -78,6 +80,10 @@ const evidence = z.looseObject({
 			resolution: z.enum(["typescript", "relative-path", "mdx-declaration", "node-builtin"]),
 		})
 		.optional(),
+}).refine(site => {
+	if (site.endLine === undefined || site.endColumn === undefined)
+		return site.endLine === undefined && site.endColumn === undefined;
+	return site.endLine > site.line || (site.endLine === site.line && site.endColumn > site.column);
 });
 const edge = z
 	.looseObject({ from: name, to: name, kind: z.enum(relationshipKinds), evidence: z.array(evidence).min(1) })
@@ -96,18 +102,25 @@ const graph = z
 		// Metalmark also analyses standalone MDX documents. Their file nodes
 		// establish evidence origins without extending the compiler inventory.
 		const files = new Set(g.sourceFiles);
+		const fileNodes = new Set<string>();
 		for (const n of g.nodes) {
-			if (n.kind === "file" && n.file?.endsWith(".mdx")) files.add(n.file);
+			if (n.kind !== "file" || !n.file) continue;
+			if (fileNodes.has(n.file)) return false;
+			fileNodes.add(n.file);
+			if (n.file.endsWith(".mdx")) files.add(n.file);
 		}
 		if (g.nodes.some((n) => n.kind !== "file" && n.file !== undefined && !files.has(n.file))) return false;
 		const nodes = new Map(g.nodes.map((n) => [n.id, n]));
 		if (nodes.size !== g.nodes.length) return false;
 		const calls = new Set<string>();
 		for (const group of g.callImplementations ?? []) {
-			const key = callKey(group);
+			const key = implementationKey(group, nodes);
 			if (calls.has(key) || !files.has(group.file)) return false;
 			calls.add(key);
-			if (group.from && nodes.get(group.from)?.file !== group.file && group.from !== "file:" + group.file) return false;
+			if (group.from) {
+				const caller = nodes.get(group.from);
+				if (caller ? caller.file !== group.file : group.from !== "file:" + group.file) return false;
+			}
 			for (const candidate of group.candidates) {
 				const target = nodes.get(candidate.id);
 				if (!target || target.file !== candidate.file || target.line !== candidate.line ||

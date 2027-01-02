@@ -1,7 +1,10 @@
-import { graph, type Row } from "../harness.ts";
+import { graph } from "../harness.ts";
 
-export function inventory(files: string[]): Row {
-	return graph(files, { nodes: files.map(file => ({ id: file, name: file, kind: "file", file })) });
+type FixtureNode = { id: string; name: string; kind: string; file: string; line?: number; column?: number };
+
+export function inventory(files: string[]) {
+	const nodes: FixtureNode[] = files.map(file => ({ id: file, name: file, kind: "file", file }));
+	return { ...graph(files), nodes };
 }
 
 export function dependency(from: string, to: string) {

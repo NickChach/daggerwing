@@ -15,7 +15,7 @@ function location({ file, line, column }: Location) {
 function occurrence({ source, target, kind, site }: Occurrence) {
 	const form = site.import;
 	return {
-		...location(site), kind, from: source.id, to: target.id,
+		...location(site), endLine: site.endLine, endColumn: site.endColumn, kind, from: source.id, to: target.id,
 		import: form && { specifier: form.specifier, kind: form.kind, resolution: form.resolution },
 	};
 }

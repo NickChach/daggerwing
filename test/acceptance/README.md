@@ -106,14 +106,18 @@ and excludes the missing-mapper work tracked by DAG-4.
 
 - MP-55 and MP-88 check conflicting import reasons and independent input
   permutations. Repeated confirmed observations must not multiply violations.
-  Different source positions must survive.
+  Calls with the same start and different end positions must survive.
+  Competing file node IDs for the same source must fail in either order.
 - MP-89 checks that a fallback and duplicate unresolved imports produce one
   uncertain site and no confirmed dependency. A separate domain assertion
   checks that the original observations remain recoverable. The test reads
   `observations.unresolved` and `observations.fallbackEdges` on the internal
   occurrence. The version 1 JSON report still exposes a single site.
+  A unique caller can fill in missing import context. Distinct callers stay separate.
 - MP-90 checks exhaustive and partial call candidates, ordering of signatures,
   implementation groups and diagnostics, and rejection of conflicting groups
-  for a single call in both input orders.
+  for a single call in both input orders. An omitted caller and its file
+  node identify the same top-level call. Distinct declaration callers can
+  supply separate candidate bounds at the same position.
 - MP-92 checks that all four directed edges and their evidence survive in
   one cyclic component group. Its representative path is A → B → A.

@@ -73,7 +73,11 @@ export type FileRecord = {
 
 export type Location = { file: string; line: number; column: number };
 export type ImportKind = "runtime" | "type-only" | "side-effect" | "dynamic" | "require";
-export type Evidence = Location & { import?: { resolution: string; kind: ImportKind; specifier: string } };
+export type Evidence = Location & {
+	endLine?: number;
+	endColumn?: number;
+	import?: { resolution: string; kind: ImportKind; specifier: string };
+};
 export const signatureOrigins = ["standard-library", "node-builtin", "external-dependency", "project-local"] as const;
 export const callDestinations = [...signatureOrigins, "dynamic", "unknown"] as const;
 export const callBases = [
@@ -104,6 +108,13 @@ export type CallImplementation = {
 export type CallRange = Location & { from?: string; endLine: number; endColumn: number };
 export function callKey(site: CallRange) {
 	return JSON.stringify([site.file, site.line, site.column, site.endLine, site.endColumn, site.from]);
+}
+// A top-level call may omit its caller while the implementation group
+// names the file. Declaration IDs remain distinct even at the same range.
+export function implementationKey(site: CallRange, nodes: ReadonlyMap<string, { kind: Kind }>) {
+	const caller = site.from && nodes.get(site.from);
+	const topLevel = caller ? caller.kind === "file" : site.from === "file:" + site.file;
+	return callKey(topLevel ? { ...site, from: undefined } : site);
 }
 export type Unresolved = Location & { from?: string } & (
 	| { kind: "IMPORTS"; importKind: ImportKind; reason: string; specifier?: string }

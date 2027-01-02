@@ -45,6 +45,17 @@ export function reconcile(graph: Graph) {
 		group.alternatives.set(alternative(site), site);
 	}
 
+	// Wait for all callers before resolving an omitted context. A later
+	// conflicting declaration would make a first-match merge order-dependent.
+	for (const { alternatives } of groups.values()) {
+		if (alternatives.size < 2) continue;
+		for (const [key, site] of alternatives) {
+			if (site.kind !== "IMPORTS" || site.from) continue;
+			const callers = [...alternatives.values()].filter(other => other.reason === site.reason && other.from);
+			if (callers.length === 1) alternatives.delete(key);
+		}
+	}
+
 	const confirmed = new Map<string, { edge: Edge; observations: Edge["evidence"] }>();
 	for (const edge of graph.edges) {
 		for (const site of edge.evidence) {
@@ -63,7 +74,7 @@ export function reconcile(graph: Graph) {
 				}
 				continue;
 			}
-			const key = JSON.stringify([edge.from, edge.to, edge.kind, site.file, site.line, site.column,
+			const key = JSON.stringify([edge.from, edge.to, edge.kind, site.file, site.line, site.column, site.endLine, site.endColumn,
 				form?.kind, form?.specifier]);
 			const existing = confirmed.get(key);
 			if (existing) existing.observations.push(site);

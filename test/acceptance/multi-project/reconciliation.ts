@@ -99,6 +99,108 @@ function calls() {
 	};
 }
 
+async function identities(lab: Lab) {
+	function invalid(response: Row) {
+		const { r } = report(lab, callRules, { response, strict: true, code: 4 });
+		issue(r, "INVALID_OUTPUT", "analysis");
+	}
+
+	await test("MP-90 implicit and explicit file callers cannot both supply a group", () => {
+		const graph = calls();
+		const [remote, local] = graph.callImplementations;
+		const explicit = { ...local, from: "a.ts", candidates: remote.candidates };
+		const response = { ...graph, unresolved: [graph.unresolved[1]] };
+		evaluate(lab, callRules, { response: { ...response, callImplementations: [local] }, strict: true },
+			{ direct: "satisfied", cycles: "satisfied" });
+		evaluate(lab, callRules, { response: { ...response, callImplementations: [explicit] }, strict: true, code: 3 },
+			{ direct: "indeterminate", cycles: "indeterminate" });
+		for (const groups of [[local, explicit], [explicit, local]]) invalid({ ...response, callImplementations: groups });
+	});
+
+	await test("MP-90 declaration callers at one range keep their own candidate bounds", () => {
+		const graph = calls();
+		const [remote, local] = graph.callImplementations;
+		const response = {
+			...graph,
+			unresolved: ["local", "other"].map(from => ({ ...graph.unresolved[1], from })),
+			callImplementations: [{ ...local, from: "local" }, { ...local, from: "other", candidates: remote.candidates }],
+		};
+		const { r } = evaluate(lab, callRules, { response, strict: true, code: 3 },
+			{ direct: "indeterminate", cycles: "indeterminate" });
+		for (const result of r.results) assert.deepEqual(result.unresolved.map((s: Row) => s.from), ["other"]);
+	});
+
+	await test("MP-55 reject competing file node identities in either order", () => {
+		const graph = calls();
+		const nodes = [...graph.nodes, { ...graph.nodes[0], id: "another-file-id" }];
+		invalid({ ...graph, nodes });
+		invalid({ ...graph, nodes: nodes.toReversed() });
+	});
+
+	await test("MP-89 one unambiguous import caller enriches the site in either order", () => {
+		const graph = imports();
+		const bare = { ...guess, from: undefined };
+		const caller = { ...guess, from: "loader" };
+		graph.nodes.push({ id: "loader", kind: "function", name: "load", file: "a.ts" });
+		for (const records of [[bare, caller], [caller, bare]]) {
+			const response = { ...graph, unresolved: records };
+			const { r } = evaluate(lab, importPolicy, { response, strict: true, code: 3 },
+				{ direct: "indeterminate", cycles: "indeterminate" });
+			for (const result of r.results) assert.deepEqual(result.unresolved, [caller]);
+			const root = "/fixture";
+			const input = { ...response, configPath: "tsconfig.json" } as Graph;
+			const bindings = inspect(policySchema.parse(importPolicy), root, input.configPath, input, []);
+			const index = evidence(root, input, bindings);
+			assert.equal(index.unresolved.length, 1);
+			assert.deepEqual(index.unresolved[0].observations.unresolved, records);
+		}
+	});
+
+	await test("MP-89 conflicting import callers stay distinct", () => {
+		const graph = imports();
+		const records = ["one", "two"].map(from => ({ ...guess, from }));
+		for (const { from } of records) graph.nodes.push({ id: from, name: from, kind: "function", file: "a.ts" });
+		const { r } = evaluate(lab, importPolicy, {
+			response: { ...graph, unresolved: records.toReversed() }, strict: true, code: 3,
+		}, { direct: "indeterminate", cycles: "indeterminate" });
+		for (const result of r.results) assert.deepEqual(result.unresolved, records);
+	});
+
+	await test("MP-55 confirmed calls with the same start retain distinct ends", () => {
+		const graph = calls();
+		const start = { file: "a.ts", line: 1, column: 1 };
+		const ranges = [{ endLine: 1, endColumn: 4 }, { endLine: 1, endColumn: 6 }, { endLine: 2, endColumn: 4 }];
+		function check(ends: typeof ranges) {
+			const edge = { from: "a.ts", to: "remote", kind: "CALLS", evidence: ends.map(end => ({ ...start, ...end })) };
+			const response = { ...graph, unresolved: [], callImplementations: [], edges: [reverse, edge] };
+			const { r } = evaluate(lab, callRules, { response, strict: true, code: 1 },
+				{ direct: ranges.map(() => site("a.ts", 1, 1, "CALLS")), cycles: "cycle" });
+			const cycle = r.findings.find((f: Row) => f.constraint === "cycles");
+			const direct = r.findings.filter((f: Row) => f.constraint === "direct").flatMap((f: Row) => f.evidence);
+			assert.deepEqual(direct.map(({ endLine, endColumn }: Row) => ({ endLine, endColumn })), ranges);
+			assert.deepEqual(cycle.edges[0].evidence, direct);
+			assert.deepEqual(cycle.witness[0].evidence, [direct[0]]);
+			return r;
+		}
+		assert.deepEqual(check([...ranges, ranges[0]]), check(ranges.toReversed()));
+	});
+
+	await test("MP-55 confirmed evidence may omit the end or supply a complete forward range", () => {
+		const graph = calls();
+		const start = { file: "a.ts", line: 2, column: 3 };
+		const response = (end: Row) => ({
+			...graph, unresolved: [], callImplementations: [],
+			edges: [{ from: "a.ts", to: "remote", kind: "CALLS", evidence: [{ ...start, ...end }] }],
+		});
+		const { r } = evaluate(lab, callRules, { response: response({}), strict: true, code: 1 },
+			{ direct: [site("a.ts", 2, 3, "CALLS")], cycles: "satisfied" });
+		assert.deepEqual(r.findings[0].evidence, [{ ...start, kind: "CALLS", from: "a.ts", to: "remote" }]);
+		for (const end of [{ endLine: 3 }, { endColumn: 4 }, { endLine: 1, endColumn: 5 }, { endLine: 2, endColumn: 3 }]) {
+			invalid(response(end));
+		}
+	});
+}
+
 async function candidates(lab: Lab) {
 	function check(response: Row, lines: number[]) {
 		const decision = lines.length ? "indeterminate" : "satisfied";
@@ -212,6 +314,7 @@ async function cycles(lab: Lab) {
 
 export async function reconciliation(lab: Lab) {
 	await duplicates(lab);
+	await identities(lab);
 	await candidates(lab);
 	await cycles(lab);
 }
