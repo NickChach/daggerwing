@@ -1,4 +1,3 @@
-import { included } from "../mapping.ts";
 import { compare, type ComponentEdge, type Cycle, type Ownership, type Unresolved } from "../model.ts";
 import { canReceive, type Constraint, type Policy } from "../policy.ts";
 import { relationships, type EvidenceIndex } from "./evidence.ts";
@@ -137,8 +136,10 @@ export function cycles(rule: Extract<Constraint, { type: "acyclic" }>, policy: P
 	const uncertain: PossibleEdge[] = [];
 	const edges = new Map<string, Map<string, ComponentEdge>>();
 	const eligible = (owner: Ownership) => !owner.candidates.length || owner.candidates.some((id) => selected.has(id));
-	let partial = selected.size > 1 && (index.gaps.unbounded ||
-		[...index.gaps.missing].some((file) => [...selected].some((id) => included(file, policy.components[id]))));
+	const { content } = bindings;
+	let partial = selected.size > 1 && (content.unbounded ||
+		[...content.files].some(file => file.ownership && eligible(file.ownership)) ||
+		content.missing.some(({ record }) => record?.ownership?.candidates.some(id => selected.has(id))));
 	for (const occurrence of index.occurrences) {
 		if (!matches(occurrence.kind, occurrence.site.import?.kind)) continue;
 		const a = occurrence.source.record!.ownership!, b = occurrence.target.record?.ownership;
@@ -191,8 +192,12 @@ function cycleCoverage(
 		const owner = element.record?.ownership;
 		if (!owner || !eligible(owner) || !usable(owner)) continue;
 		if (element.kind === "file") files.add(vertex(owner));
-		if (canReceive(element.kind, "CALLS") ||
-			(element.kind === "file" && index.bindings.content.files.has(element.record!))) callable.add(vertex(owner));
+		if (canReceive(element.kind, "CALLS")) callable.add(vertex(owner));
+	}
+	for (const { record } of index.bindings.content.callTargets) {
+		const owner = record?.ownership;
+		if (record?.possibleOnly && !owner?.candidates.length) continue;
+		if (owner && eligible(owner) && usable(owner)) callable.add(vertex(owner));
 	}
 	const unknown = new Map<Vertex, Map<string, { sites: Unresolved[]; edges: PossibleEdge[] }>>();
 	for (const { source, site, targetFile, candidates } of index.unresolved) {

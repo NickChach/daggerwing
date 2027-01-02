@@ -18,6 +18,79 @@ function emptyPaths(report: Row) {
 }
 
 export async function callCoverage(lab: Lab) {
+	await test("a failed unassigned file may hide a Frontend caller and a cycle origin", () => {
+		const policy = { ...callPolicy, scope: { unassigned: "ignore" }, constraints: [
+			{ ...rule, from: { component: "frontend", kind: "function" } }, cycles,
+		] };
+		const graph = backend("callable");
+		const response = {
+			...graph, sourceFiles: [...graph.sourceFiles, "shared.ts"], unresolved: [],
+			diagnostics: [{ ...failure, file: "shared.ts" }],
+		};
+		evaluate(lab, policy, { response, strict: true, code: 3 }, { calls: "indeterminate", cycles: "indeterminate" });
+		evaluate(lab, policy, { response: { ...response, diagnostics: [] }, strict: true },
+			{ calls: "not-applicable", cycles: "satisfied" });
+	});
+
+	await test("a separate unindexed Backend declaration can receive an open Frontend call", () => {
+		const policy = { ...callPolicy, constraints: [rule, cycles] };
+		const site = { ...local, file: "backend.ts", evidence: {
+			...local.evidence, declaration: { ...local.evidence.declaration, file: "backend.ts" },
+		} };
+		const graph = { ...backend("empty"), edges: [dependency("backend.ts", "frontend.ts")] };
+		const response = { ...graph, unresolved: [call, site] };
+		const { r } = evaluate(lab, policy, { response, strict: true, code: 3 },
+			{ calls: "indeterminate", cycles: "indeterminate" });
+		for (const id of ["calls", "cycles"]) gap(r, id, call);
+		evaluate(lab, policy, { response: graph, strict: true }, { calls: "satisfied", cycles: "satisfied" });
+
+		const candidate = { id: "local", file: call.file, line: 1, column: 1 };
+		const { file, line, column, endLine, endColumn } = call;
+		const bounded = {
+			...response,
+			nodes: [...response.nodes, { ...candidate, kind: "function", name: candidate.id }],
+			callImplementations: [{
+				file, line, column, endLine, endColumn, basis: "conditional",
+				resolution: "resolved", exhaustive: true, candidates: [candidate],
+			}],
+		};
+		evaluate(lab, policy, { response: bounded, strict: true }, { calls: "satisfied", cycles: "satisfied" });
+	});
+
+	await test("an out-of-scope mapper failure has a bounded path even outside inventory", () => {
+		const policy = { ...callPolicy, scope: { include: ["*.ts"] }, constraints: [rule, cycles] };
+		const diagnostic = { ...failure, file: "docs/help.mdx" };
+		const response = { ...backend("empty"), diagnostics: [diagnostic] };
+		const { r } = evaluate(lab, policy, { response, strict: true }, { calls: "satisfied", cycles: "satisfied" });
+		assert.deepEqual(emptyPaths(r), ["/constraints/0/to"]);
+		assert.ok(r.diagnostics.some((d: Row) => d.origin?.file === diagnostic.file));
+		const { file, ...unlocated } = diagnostic;
+		evaluate(lab, policy, { response: { ...response, diagnostics: [unlocated] }, strict: true, code: 3 },
+			{ calls: "indeterminate", cycles: "indeterminate" });
+	});
+
+	for (const file of ["backend.ts", "other.ts"]) {
+		await test("exact inventory gap against Backend call selector: " + file, () => {
+			const policy = { ...callPolicy, constraints: [
+				{ ...rule, to: { file: "backend.ts", kind: "function" } }, { ...rule, id: "owner" },
+			] };
+			const response = {
+				...inventory(["frontend.ts"]), unresolved: [call],
+				diagnostics: [{ code: "TS6053", severity: "error", message: "File '" + file + "' not found." }],
+			};
+			const relevant = file === "backend.ts";
+			const inspection = lab.inspect(policy, response, 3, true);
+			const status = relevant ? "indeterminate" : "satisfied";
+			const { r } = evaluate(lab, policy, { response, strict: true, code: 3 }, { calls: status, owner: status });
+			if (relevant) for (const id of ["calls", "owner"]) gap(r, id, call);
+			for (const output of [inspection, r]) {
+				assert.deepEqual(emptyPaths(output), relevant ? [] : ["/constraints/0/to", "/constraints/1/to"]);
+			}
+			assert.deepEqual(inspection.files.map((f: Row) => f.file), ["frontend.ts"]);
+			assert.deepEqual(inspection.selections[1], { constraint: "calls", side: "to", matches: 0, uncertain: 0 });
+		});
+	}
+
 	for (const missing of [true, false]) {
 		await test("MP-63 origin mapping " + (missing ? "missing" : "restored"), () => {
 			const policy = { ...callPolicy, constraints: [{ ...rule, from: { component: "frontend", kind: "function" } }] };

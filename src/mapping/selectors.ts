@@ -1,5 +1,5 @@
 import { alternatives, canReceive, declaration, type Selector, type Policy } from "../policy.ts";
-import { declarations, type Classification, type Diagnostic, type FileRecord, type Graph, type Kind, type Ownership } from "../model.ts";
+import { declarations, type Classification, type Diagnostic, type FileBinding, type FileRecord, type Graph, type Kind, type Ownership } from "../model.ts";
 import type { contentGaps } from "./content.ts";
 import { matches, rebase } from "./paths.ts";
 
@@ -10,7 +10,7 @@ export function agreement(binding: Ownership | Classification, ids: string[]): b
 	return answers.size === 1 ? answers.has(true) : undefined;
 }
 
-type Element = { unverified?: boolean; kind: Kind; name?: string; record?: FileRecord; path?: string };
+type Element = { unverified?: boolean; kind: Kind; name?: string; record?: FileBinding; path?: string };
 export function evaluate(s: Selector, e: Element): boolean | undefined {
 	if ("all" in s) return true;
 	const { kind, name, record, path } = e;
@@ -21,7 +21,12 @@ export function evaluate(s: Selector, e: Element): boolean | undefined {
 	if (!s.component && !s.classification) return true;
 	if (!record?.ownership) return false;
 	const tests = [];
-	if (s.component) tests.push(agreement(record.ownership, alternatives(s.component)));
+	if (s.component) {
+		// A missing path can only supply components whose patterns include it.
+		// An inventoried unassigned file instead has unknown ownership.
+		if (record.possibleOnly && !record.ownership.candidates.length) return false;
+		tests.push(agreement(record.ownership, alternatives(s.component)));
+	}
 	for (const [dimension, ids] of Object.entries(s.classification ?? {})) {
 		tests.push(agreement(record.classifications[dimension], alternatives(ids)));
 	}
@@ -29,7 +34,7 @@ export function evaluate(s: Selector, e: Element): boolean | undefined {
 }
 
 // Unknown declaration names cannot exclude a match. Keep the known file predicates.
-function couldHide(selector: Selector, path: string, record: FileRecord | undefined, callable: boolean) {
+function couldHide(selector: Selector, path: string, record: FileBinding | undefined, callable: boolean) {
 	if ("all" in selector) return true;
 	const { name, ...filters } = selector;
 	return declarations.some(kind => (!callable || canReceive(kind, "CALLS")) &&
@@ -42,7 +47,12 @@ export function select(
 ) {
 	function incomplete(selector: Selector, side: "from" | "to") {
 		if (content.unbounded && ("all" in selector || (!selector.package &&
-			(!selector.kind || alternatives(selector.kind).some(declaration))))) return true;
+			(!selector.kind || alternatives(selector.kind).some(kind => declaration(kind) || (content.inventoryUnbounded && kind === "file")))))) return true;
+		for (const { path, record } of content.missing) {
+			if (side === "from" && !record) continue;
+			if (evaluate(selector, { kind: "file", path, record }) !== false ||
+				couldHide(selector, path, record, false)) return true;
+		}
 		for (const record of content.files) {
 			if (side === "from" && !record.ownership) continue;
 			if (couldHide(selector, record.file, record, false)) return true;
@@ -89,7 +99,7 @@ export function select(
 			let matches = 0,
 				uncertain = 0;
 			for (const e of elements) {
-				if (side === "from" && e.record?.scope !== "governed") continue;
+				if (side === "from" && !e.record?.ownership) continue;
 				const result = evaluate(s, e);
 				if (result === undefined || (result && e.unverified)) uncertain++;
 				else if (result) matches++;

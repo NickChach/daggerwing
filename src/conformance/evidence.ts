@@ -97,12 +97,7 @@ export function evidence(root: string, graph: Graph, bindings: Bindings) {
 	}
 	unresolved.sort((a, b) => byLocation(a.site, b.site) || compare(identity(a.site), identity(b.site)) ||
 		compare(a.source.id, b.source.id) || compare(JSON.stringify(a.site), JSON.stringify(b.site)));
-	const gaps = { unbounded: bindings.gaps.unbounded, missing: new Set(bindings.gaps.missing) };
-	if (bindings.content.unbounded) gaps.unbounded = true;
-	for (const record of bindings.content.files) {
-		if (record.ownership) gaps.missing.add(record.file);
-	}
-	return { elements, occurrences, unresolved, bindings, gaps };
+	return { elements, occurrences, unresolved, bindings };
 }
 
 export type EvidenceIndex = ReturnType<typeof evidence>;

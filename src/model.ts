@@ -62,12 +62,16 @@ export type Classification = {
 	state: "assigned" | "absent" | "missing" | "ambiguous" | "undetermined";
 	candidates: string[];
 };
-export type FileRecord = {
+// Missing paths have only conditional policy facts, never an inventory entry.
+export type FileBinding = {
+	ownership: Ownership | null;
+	classifications: Record<string, Classification>;
+	possibleOnly?: true;
+};
+export type FileRecord = FileBinding & {
 	file: string;
 	sourceId?: string;
 	scope: "governed" | "outside-root" | "excluded" | "not-included";
-	ownership: Ownership | null;
-	classifications: Record<string, Classification>;
 	declarations: string[];
 };
 

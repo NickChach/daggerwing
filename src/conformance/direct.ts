@@ -1,5 +1,5 @@
-import { agreement, couldMatchClassifications, evaluate, included, normal } from "../mapping.ts";
-import { elementKinds, type Endpoint, type Occurrence, type Ownership, type Unresolved } from "../model.ts";
+import { agreement, evaluate, normal } from "../mapping.ts";
+import { elementKinds, type Endpoint, type FileBinding, type Occurrence, type Ownership, type Unresolved } from "../model.ts";
 import { alternatives, canOriginate, canReceive, type Constraint, type Policy, type Selector } from "../policy.ts";
 import { relationships, type EvidenceIndex } from "./evidence.ts";
 
@@ -12,7 +12,7 @@ function not(value: Truth) {
 	return value === undefined ? undefined : !value;
 }
 
-function scopeOf(scope: string | undefined, source: Endpoint, target: Pick<Endpoint, "kind" | "record">): Truth {
+function scopeOf(scope: string | undefined, source: Endpoint, target: { kind: Endpoint["kind"]; record?: FileBinding }): Truth {
 	if (scope === "external") return target.kind === "package";
 	if (!scope || scope === "all") return true;
 	const a = source.record?.ownership, b = target.record?.ownership;
@@ -43,7 +43,7 @@ function predicate(rule: Rule, policy: Policy) {
 // An unindexed local declaration can identify a file without identifying
 // a graph node. Apply known file predicates and leave its name and kind open.
 const callTargets = elementKinds.filter((kind) => canReceive(kind, "CALLS"));
-function localCallGap(rule: Rule, source: Endpoint, file: Pick<Endpoint, "path" | "record">) {
+function localCallGap(rule: Rule, source: Endpoint, file: { path?: string; record?: FileBinding }) {
 	if (rule.type === "access-through" || scopeOf(rule.scope, source, { kind: "file", record: file.record }) === false) return false;
 	if ("all" in rule.to) return rule.type === "forbid";
 	const { name, ...selector } = rule.to;
@@ -90,16 +90,16 @@ function importGap(rule: Rule, policy: Policy, source: Endpoint, site: Unresolve
 	return (!external && couldReject("file")) || couldReject("package");
 }
 
-function missingSource(policy: Policy, gaps: EvidenceIndex["gaps"], selector: Selector) {
-	if (gaps.unbounded) return true;
-	for (const file of gaps.missing) {
-		if ("all" in selector) return true;
-		if (selector.file && !included(file, { include: alternatives(selector.file) })) continue;
-		if (selector.component && !alternatives(selector.component).some((id) => included(file, policy.components[id]))) continue;
-		if (selector.classification && !couldMatchClassifications(policy, file, selector.classification)) continue;
-		return true;
+function missingSource({ files, missing, unbounded }: EvidenceIndex["bindings"]["content"], selector: Selector) {
+	if (unbounded) return true;
+	// The missing region may contain any eligible caller. Only file predicates can exclude it.
+	const filters = "all" in selector ? selector : {
+		component: selector.component, classification: selector.classification, file: selector.file,
+	};
+	for (const record of files) {
+		if (record.ownership && evaluate(filters, { kind: "file", path: record.file, record }) !== false) return true;
 	}
-	return false;
+	return missing.some(({ path, record }) => record && evaluate(filters, { kind: "file", path, record }) !== false);
 }
 
 export function direct(rule: Rule, policy: Policy, index: EvidenceIndex) {
@@ -107,7 +107,7 @@ export function direct(rule: Rule, policy: Policy, index: EvidenceIndex) {
 	const rejects = predicate(rule, policy);
 	const violations: Occurrence[] = [];
 	const unresolved: Unresolved[] = [];
-	let partial = missingSource(policy, index.gaps, rule.from);
+	let partial = missingSource(index.bindings.content, rule.from);
 	const selectedKinds = [...kinds];
 	const sources = new Map<Endpoint, Truth>();
 	for (const element of index.elements) {
@@ -129,8 +129,7 @@ export function direct(rule: Rule, policy: Policy, index: EvidenceIndex) {
 		const key = owner.state === "assigned" ? owner.candidates[0] : owner;
 		if (!callbacks.has(key)) {
 			const observed = index.elements.some((e) => canReceive(e.kind, "CALLS") && rejects(source, e) !== false);
-			const hidden = !observed && [...index.bindings.content.files].some((record) =>
-				localCallGap(rule, source, { path: record.file, record }));
+			const hidden = !observed && index.bindings.content.callTargets.some(file => localCallGap(rule, source, file));
 			callbacks.set(key, observed || hidden);
 		}
 		return callbacks.get(key);

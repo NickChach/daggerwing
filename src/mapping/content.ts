@@ -1,4 +1,4 @@
-import type { FileRecord, Graph } from "../model.ts";
+import type { FileBinding, FileRecord, Graph } from "../model.ts";
 import { rebase } from "./paths.ts";
 
 // Metalmark reports disabled or failed content mapping separately from missing
@@ -15,13 +15,19 @@ const parseFailures = new Set([
 	"TS1136", "TS1160", "TS1161", "TS1381", "TS17002", "TS17008", "TS17014", "TS17015",
 ]);
 
-export function contentGaps(root: string, g: Graph, bySource: Map<string, FileRecord>) {
+export function contentGaps(
+	root: string, g: Graph, bySource: Map<string, FileRecord>,
+	inventory: { missing: Set<string>; unbounded: boolean },
+	possibleBinding: (path: string) => FileBinding | undefined,
+) {
 	const files = new Set<FileRecord>();
-	let unbounded = false;
+	const absent = new Set(inventory.missing);
+	let unbounded = inventory.unbounded;
 	for (const diagnostic of g.diagnostics ?? []) {
 		if (!mapperFailures.has(diagnostic.code) && !parseFailures.has(diagnostic.code)) continue;
 		const record = diagnostic.file && bySource.get(diagnostic.file);
 		if (record) files.add(record);
+		else if (diagnostic.file) absent.add(rebase(root, g.configPath, diagnostic.file));
 		else unbounded = true;
 	}
 	// Preserve the path even when inventory supplies no architectural binding.
@@ -32,5 +38,9 @@ export function contentGaps(root: string, g: Graph, bySource: Map<string, FileRe
 		const record = bySource.get(file);
 		localTargets.set(file, { path: record?.file ?? rebase(root, g.configPath, file), record });
 	}
-	return { files, unbounded, localTargets };
+	// These possibilities never enter the inventory, member lists or selector counts.
+	const missing = [...absent].map(path => ({ path, record: possibleBinding(path) }));
+	const regions = Array.from(files, record => ({ path: record.file, record }));
+	const callTargets = [...regions, ...localTargets.values(), ...missing];
+	return { files, unbounded, inventoryUnbounded: inventory.unbounded, localTargets, missing, callTargets };
 }

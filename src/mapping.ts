@@ -95,12 +95,14 @@ function classifier(d: Dimension) {
 	};
 }
 
-export function couldMatchClassifications(p: Policy, file: string, filters: Record<string, string | string[]>) {
+// Evaluate policy predicates conditionally on a missing file being present.
+// No binding is published for the path.
+function possibleBinding(p: Policy, file: string) {
+	if (scopeOf(file, p.scope) !== "governed") return undefined;
 	const ownership = ownerOf(file, Object.entries(p.components));
-	return Object.entries(filters).every(([id, ids]) => {
-		const value = classifier(p.classifications![id])(file, ownership);
-		return agreement(value, alternatives(ids)) !== false;
-	});
+	const classifications = Object.fromEntries(Object.entries(p.classifications ?? {}).map(([id, dimension]) =>
+		[id, classifier(dimension)(file, ownership)]));
+	return { ownership, classifications, possibleOnly: true as const };
 }
 
 function classify(p: Policy, files: FileRecord[], issues: Diagnostic[]) {
@@ -297,7 +299,7 @@ export function inspect(
 			});
 	}
 	const classifications = classify(p, files, issues);
-	const content = contentGaps(root, g, bySource);
+	const content = contentGaps(root, g, bySource, gaps, file => possibleBinding(p, file));
 	return {
 		project,
 		bySource,
