@@ -1,21 +1,11 @@
 import { rebase, type Bindings } from "../mapping.ts";
 import { callKey, compare, type CallSignature, type Endpoint, type Graph, type Location, type Occurrence, type Unresolved } from "../model.ts";
 import { alternatives, defaultRelationships, type Constraint } from "../policy.ts";
-
-function byLocation(a: Location, b: Location) {
-	return compare(a.file, b.file) || a.line - b.line || a.column - b.column;
-}
+import { byLocation, identity, reconcile } from "./reconcile.ts";
 
 function byOccurrence(a: Occurrence, b: Occurrence) {
 	return byLocation(a.site, b.site) || compare(a.kind, b.kind) || compare(a.source.id, b.source.id) ||
 		compare(a.target.id, b.target.id) || compare(JSON.stringify(a.site.import ?? null), JSON.stringify(b.site.import ?? null));
-}
-
-function identity(site: Unresolved) {
-	const key = [site.file, site.line, site.column, site.kind];
-	return JSON.stringify(site.kind === "IMPORTS"
-		? [...key, site.importKind, site.specifier]
-		: [...key, site.endLine, site.endColumn, site.from]);
 }
 
 function library(origin: string) {
@@ -67,71 +57,61 @@ export function evidence(root: string, graph: Graph, bindings: Bindings) {
 		if (node.kind === "file" && node.file && record) files.set(node.file, endpoint);
 	}
 	const elements = [...files.values(), ...Array.from(nodes.values()).filter((e) => e.kind !== "file" || !e.record)];
-	const occurrences: Occurrence[] = [];
-	const implementations = new Map((graph.callImplementations ?? []).map((group) => [callKey(group), group]));
-	const unresolvedSites = new Map<string, Unresolved>();
-	for (const item of graph.unresolved ?? []) {
-		const site: Unresolved = { ...item };
-		if (site.kind === "CALLS") {
-			if (!mayHideLocalCall(site)) continue;
-			// Metalmark may supply a file caller for top-level implementation
-			// groups where the unresolved site has no enclosing declaration.
-			const group = implementations.get(callKey(site)) ?? (!site.from
-				? implementations.get(callKey({ ...site, from: files.get(item.file)?.id })) : undefined);
-			if (group) {
-				const { basis, resolution, exhaustive, limitations } = group;
-				const candidates = group.candidates.map((c) => ({ ...c, file: path(c.file) }))
-					.sort((a, b) => byLocation(a, b) || compare(a.id, b.id));
-				site.implementation = { basis, resolution, exhaustive, candidates, limitations: limitations?.toSorted(compare) };
-			}
-			if (site.evidence) {
-				const { signature: declared, signatureCandidates } = site.evidence;
-				site.evidence = {
-					...site.evidence,
-					signature: declared && signature(declared),
-					signatureCandidates: signatureCandidates?.map(signature),
-				};
-			}
-		}
-		unresolvedSites.set(identity(site), site);
-	}
-	for (const edge of graph.edges) {
+	const { confirmed, groups } = reconcile(graph);
+	const occurrences = [];
+	for (const { edge, observations } of confirmed) {
 		const source = nodes.get(edge.from)!;
 		if (!source.record?.ownership) continue;
 		const target = nodes.get(edge.to)!;
-		for (const e of edge.evidence) {
-			const site = { ...e, file: path(e.file) };
-			// A guessed relative path and its unresolved record describe the same site.
-			if (site.import?.resolution === "relative-path") {
-				const fallback: Unresolved = {
-					file: e.file, line: site.line, column: site.column, kind: "IMPORTS",
-					importKind: site.import.kind, specifier: site.import.specifier, reason: "relative-path",
-				};
-				const key = identity(fallback);
-				if (!unresolvedSites.has(key)) unresolvedSites.set(key, fallback);
-			} else occurrences.push({ source, target, kind: edge.kind, site });
-		}
+		// Different resolution methods can establish the same dependency.
+		observations.sort((a, b) => compare(a.import?.resolution ?? "", b.import?.resolution ?? ""));
+		const original = observations[0];
+		const site = { ...original, file: path(original.file) };
+		occurrences.push({ source, target, kind: edge.kind, site, observations });
 	}
 	occurrences.sort(byOccurrence);
-	// Keep original source identities until all lookups and deduplication are complete.
+	const implementations = new Map((graph.callImplementations ?? []).map((group) => [callKey(group), group]));
 	const unresolved = [];
-	for (const site of unresolvedSites.values()) {
-		const file = files.get(site.file);
-		if (!file?.record?.ownership) continue;
-		const declaration = site.kind === "CALLS" && site.from ? nodes.get(site.from) : undefined;
-		const targetFile = site.kind === "CALLS" && site.destination === "project-local" && site.evidence?.declaration
-			? files.get(site.evidence.declaration.file) : undefined;
-		const candidates = site.kind === "CALLS" && site.implementation?.exhaustive
-			? site.implementation.candidates.map((c) => nodes.get(c.id)!) : undefined;
-		site.file = file.record.file;
-		if (site.kind === "CALLS" && site.evidence?.declaration) {
-			const location = site.evidence.declaration;
-			site.evidence.declaration = { ...location, file: path(location.file) };
+	for (const { observations, alternatives } of groups) {
+		for (const site of alternatives.values()) {
+			const file = files.get(site.file);
+			if (!file?.record?.ownership) continue;
+			if (site.kind === "CALLS") {
+				if (!mayHideLocalCall(site)) continue;
+				// Metalmark may supply a file caller for top-level implementation
+				// groups where the unresolved site has no enclosing declaration.
+				const group = implementations.get(callKey(site)) ?? (!site.from
+					? implementations.get(callKey({ ...site, from: file.id })) : undefined);
+				if (group) {
+					const { basis, resolution, exhaustive, limitations } = group;
+					const candidates = group.candidates.map((c) => ({ ...c, file: path(c.file) }))
+						.sort((a, b) => byLocation(a, b) || compare(a.id, b.id));
+					site.implementation = { basis, resolution, exhaustive, candidates, limitations: limitations?.toSorted(compare) };
+				}
+				if (site.evidence) {
+					const { signature: declared, signatureCandidates } = site.evidence;
+					site.evidence = {
+						...site.evidence,
+						signature: declared && signature(declared),
+						signatureCandidates: signatureCandidates?.map(signature),
+					};
+				}
+			}
+			const declaration = site.kind === "CALLS" && site.from ? nodes.get(site.from) : undefined;
+			const targetFile = site.kind === "CALLS" && site.destination === "project-local" && site.evidence?.declaration
+				? files.get(site.evidence.declaration.file) : undefined;
+			const candidates = site.kind === "CALLS" && site.implementation?.exhaustive
+				? site.implementation.candidates.map((c) => nodes.get(c.id)!) : undefined;
+			site.file = file.record.file;
+			if (site.kind === "CALLS" && site.evidence?.declaration) {
+				const location = site.evidence.declaration;
+				site.evidence.declaration = { ...location, file: path(location.file) };
+			}
+			unresolved.push({ site, source: declaration?.record === file.record ? declaration : file, targetFile, candidates, observations });
 		}
-		unresolved.push({ site, source: declaration?.record === file.record ? declaration : file, targetFile, candidates });
 	}
 	unresolved.sort((a, b) => byLocation(a.site, b.site) || compare(identity(a.site), identity(b.site)) ||
-		compare(a.source.id, b.source.id));
+		compare(a.source.id, b.source.id) || compare(JSON.stringify(a.site), JSON.stringify(b.site)));
 	const gaps = { unbounded: bindings.gaps.unbounded, missing: new Set(bindings.gaps.missing) };
 	for (const diagnostic of graph.diagnostics ?? []) {
 		if (!mapperFailures.has(diagnostic.code) && !parseFailures.has(diagnostic.code)) continue;

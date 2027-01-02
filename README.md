@@ -566,6 +566,11 @@ fail the check on its own. Coverage can be `partial` even for a violated rule. F
 violation while a separate computed import leaves another destination unknown. Look at `unresolved` for the affected sites and `diagnostics`
 for mapping or analysis problems. Complete coverage refers to the selected static evidence.
 
+Repeated observations of the same dependency count once. When Metalmark reports different reasons at one import site,
+Daggerwing evaluates each reason that could affect the rule. For example, `unknown-package` alone rules out a local import,
+but a separate `unresolved-module` observation leaves a local target possible. A strict check that previously passed because
+of record order can now exit 3. A guessed relative path remains unverified even when repeated.
+
 For unresolved calls, `reason` explains why Metalmark recorded no local edge. `destination` describes what it could establish about the
 callable. Daggerwing excludes verified `standard-library`, `node-builtin` and `external-dependency` calls from local dependency and cycle
 uncertainty. Import rules still apply to the modules supplying those calls.

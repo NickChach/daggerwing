@@ -292,3 +292,22 @@ test("separate cyclic groups each have a witness and exclude the one-way link be
 	]);
 	for (const finding of r.findings) expect(finding.edges).toHaveLength(2);
 });
+
+test("conflicting local declarations at one call retain only the relevant alternative per rule", () => {
+	const local = (file: string) => ({
+		kind: "CALLS", destination: "project-local", reason: "no-local-target",
+		file: "a.ts", line: 1, column: 1, endLine: 1, endColumn: 4,
+		evidence: { basis: "unindexed-declaration", declaration: { file, line: 2, column: 3 } },
+	} as const);
+	const rules = ["b", "c"].map(component => ({
+		...imports, id: component, relationships: ["CALLS"], to: { component },
+	}));
+	const b = local("b.ts"), c = local("c.ts");
+	const evaluate = (unresolved: Graph["unresolved"]) =>
+		check([...rules, cycle], { unresolved, edges: [edge("b.ts", "a.ts")] });
+	const result = evaluate([b, c, b]);
+	expect(result).toEqual(evaluate([c, b, b]));
+	expect(result.status).toBe("indeterminate");
+	expect(result.findings).toEqual([]);
+	expect(result.results.map((r: { unresolved: unknown[] }) => r.unresolved)).toEqual([[b], [c], [b]]);
+});

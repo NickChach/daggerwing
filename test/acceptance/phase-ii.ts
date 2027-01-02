@@ -562,7 +562,8 @@ check(5, "skipped scopes require destination evidence beyond a library signature
 	call.destination = "dynamic";
 	call.evidence = { basis: "ambiguous-binding", signatureCandidates: [standard, external] };
 	const { r } = evaluate(lab, contractPolicy, { files, response, strict: true, code: 3 }, partialCalls);
-	for (const id of ["local", "cycles"]) gap(r, id, call);
+	const expected = { ...call, evidence: { ...call.evidence, signatureCandidates: [external, standard] } };
+	for (const id of ["local", "cycles"]) gap(r, id, expected);
 });
 
 check(5, "missing or competing evidence keeps relevant calls uncertain", (lab) => {
@@ -580,7 +581,10 @@ check(5, "missing or competing evidence keeps relevant calls uncertain", (lab) =
 		const { r } = evaluate(lab, policy, { files, response, strict: true, code: 3 }, {
 			...partialCalls, unrelated: "satisfied",
 		});
-		for (const id of ["local", "cycles"]) gap(r, id, call);
+		const expected = evidence.signatureCandidates
+			? { ...call, evidence: { ...evidence, signatureCandidates: [standard, implementation] } }
+			: call;
+		for (const id of ["local", "cycles"]) gap(r, id, expected);
 	}
 	call.destination = "unknown";
 	delete call.evidence;

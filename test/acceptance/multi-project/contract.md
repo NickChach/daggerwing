@@ -159,6 +159,9 @@ result so the user can decide which configuration, import or coverage problem to
 | MP-88 with module reason first | 0, both rules satisfied and complete | 3, same evidence and decisions as the opposite order |
 | MP-88 with only the package reason | 0, both rules satisfied and complete | Unchanged |
 | MP-88 with an external package prohibition, both input orders | 3, partial, only the last reason survives | 3, partial, both original observations retained in the same order across runs |
+| MP-55 repeated confirmed edge or evidence at the same site | 1, duplicate violations and cycle evidence | 1, one violation per distinct position and one copy of each site on the component edge |
+| MP-89 repeated unresolved imports and a matching fallback | 3, one site with the underlying copies discarded | 3, one reported site with all copies and the fallback retained internally |
+| MP-90 reordered signature candidates | 3, candidate order follows input | 3, candidate order follows source location with signature details breaking ties |
 
 Strict inspection of MP-63 remains successful with both owners known. The source matches once. The target matches once only in the callable control.
 Both selectors have zero observed uncertain candidates in all three states. Missing declarations alone cannot prove an empty selector.

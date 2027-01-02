@@ -7,9 +7,7 @@ import { instrument, Lab, minimal, prepare, read, type Row } from "../harness.ts
 import { evaluate, gap } from "../conformance.ts";
 import { projects } from "./compiler.ts";
 import { backend, call, callPolicy, conflicting, cycle, dependency, failure, importPolicy, inventory, unknown, unresolved } from "./fixtures.ts";
-
-const historical = { missing: "satisfied", packageFirst: "indeterminate", moduleFirst: "satisfied" } as const;
-const corrected = { missing: "indeterminate", packageFirst: "indeterminate", moduleFirst: "indeterminate" } as const;
+import { reconciliation } from "./reconciliation.ts";
 
 // Each fixture contains only edges of one known ring. A project can witness
 // the ring exactly when it occurs in every edge's support set.
@@ -28,13 +26,11 @@ export async function baseline(args: string[]) {
 	assert.ok(["historical", "corrected", "dag-3"].includes(mode) && args.length <= 1);
 	using temp = mkdtempDisposableSync(join(tmpdir(), "daggerwing-mp-"));
 	const lab = new Lab(temp.path, instrument(temp.path, prepare(temp.path)));
-	if (mode === "dag-3") {
-		const { reconciliation } = await import("./reconciliation.ts");
-		await importOrders(lab, "corrected");
-		await reconciliation(lab);
-		return;
-	}
-	const expected = mode === "historical" ? historical : corrected;
+	await importOrders(lab);
+	await reconciliation(lab);
+	if (mode === "dag-3") return;
+
+	const missing = mode === "historical" ? "satisfied" : "indeterminate";
 	const contract = readFileSync(join(import.meta.dirname, "contract.md"), "utf8");
 	await test("MP-01–94 each have a fixture, assertion level and expectation", () => {
 		const rows = contract.split("\n").filter(line => /^\| MP-\d+ \|/.test(line));
@@ -139,7 +135,7 @@ export async function baseline(args: string[]) {
 					{ constraint: "calls", side: "from", matches: 1, uncertain: 0 },
 					{ constraint: "calls", side: "to", matches: Number(state === "callable"), uncertain: 0 },
 				]);
-				const status = state === "missing" ? expected.missing : state === "empty" ? "satisfied" : "indeterminate";
+				const status = state === "missing" ? missing : state === "empty" ? "satisfied" : "indeterminate";
 				const { r } = evaluate(lab, policy, { response, strict: true, code: status === "satisfied" ? 0 : 3 }, { calls: status });
 				checkEnvelope(r);
 				for (const output of [inspection, r]) {
@@ -151,19 +147,17 @@ export async function baseline(args: string[]) {
 			});
 		}
 	}
-	await importOrders(lab, mode);
 }
 
-async function importOrders(lab: Lab, mode: string) {
-	const expected = mode === "historical" ? historical : corrected;
+async function importOrders(lab: Lab) {
 	for (const selection of [{}, { project: "./tsconfig.json" }]) {
 		const label = selection.project ? "singular" : "default";
 		for (const [order, records, status] of [
-			["package first", [unknown, unresolved], expected.packageFirst],
-			["module first", [unresolved, unknown], expected.moduleFirst],
+			["package first", [unknown, unresolved], "indeterminate"],
+			["module first", [unresolved, unknown], "indeterminate"],
 			["package only", [unknown], "satisfied"],
 		] as const) {
-			await test("MP-88/94 " + mode + " " + label + " " + order, () => {
+			await test("MP-88/94 " + label + " " + order, () => {
 				const { r } = evaluate(lab, { ...importPolicy, ...selection }, {
 					response: conflicting([...records]), strict: true, code: status === "satisfied" ? 0 : 3,
 				}, { direct: status, cycles: status });
@@ -176,7 +170,7 @@ async function importOrders(lab: Lab, mode: string) {
 
 		// Both alternatives can hide a forbidden package. Only unresolved-module
 		// can hide the local dependency tested above.
-		await test("MP-88/55 " + mode + " " + label + " package evidence", () => {
+		await test("MP-88/55 " + label + " package evidence", () => {
 			const policy = {
 				...importPolicy, ...selection,
 				constraints: [{
@@ -193,16 +187,11 @@ async function importOrders(lab: Lab, mode: string) {
 			}
 			const packageFirst = check([unknown, unresolved]);
 			const moduleFirst = check([unresolved, unknown]);
-			if (mode === "historical") {
-				assert.deepEqual(packageFirst.results[0].unresolved, [unresolved]);
-				assert.deepEqual(moduleFirst.results[0].unresolved, [unknown]);
-			} else {
-				assert.deepEqual(packageFirst, moduleFirst);
-				const sites = packageFirst.results[0].unresolved;
-				assert.equal(sites.length, 2);
-				assert.deepEqual(sites.find((site: Row) => site.reason === "unknown-package"), unknown);
-				assert.deepEqual(sites.find((site: Row) => site.reason === "unresolved-module"), unresolved);
-			}
+			assert.deepEqual(packageFirst, moduleFirst);
+			const sites = packageFirst.results[0].unresolved;
+			assert.equal(sites.length, 2);
+			assert.deepEqual(sites.find((site: Row) => site.reason === "unknown-package"), unknown);
+			assert.deepEqual(sites.find((site: Row) => site.reason === "unresolved-module"), unresolved);
 		});
 	}
 }
