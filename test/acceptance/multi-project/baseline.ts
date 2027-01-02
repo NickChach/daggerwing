@@ -25,7 +25,15 @@ function support(ring: string[], graphs: Record<string, { from: string; to: stri
 
 export async function baseline(args: string[]) {
 	const mode = args[0] ?? "historical";
-	assert.ok(["historical", "corrected"].includes(mode) && args.length <= 1);
+	assert.ok(["historical", "corrected", "dag-3"].includes(mode) && args.length <= 1);
+	using temp = mkdtempDisposableSync(join(tmpdir(), "daggerwing-mp-"));
+	const lab = new Lab(temp.path, instrument(temp.path, prepare(temp.path)));
+	if (mode === "dag-3") {
+		const { reconciliation } = await import("./reconciliation.ts");
+		await importOrders(lab, "corrected");
+		await reconciliation(lab);
+		return;
+	}
 	const expected = mode === "historical" ? historical : corrected;
 	const contract = readFileSync(join(import.meta.dirname, "contract.md"), "utf8");
 	await test("MP-01–94 each have a fixture, assertion level and expectation", () => {
@@ -37,9 +45,6 @@ export async function baseline(args: string[]) {
 			assert.ok(["Domain", "Integration", "CLI"].includes(level) && fixture && assertion, id);
 		}
 	});
-
-	using temp = mkdtempDisposableSync(join(tmpdir(), "daggerwing-mp-"));
-	const lab = new Lab(temp.path, instrument(temp.path, prepare(temp.path)));
 
 	await test("MP-10/20/35/36: shared inventory, divergent aliases and split dependencies", () => {
 		const { a, b, positive } = projects(join(temp.path, "compiler"));
@@ -145,6 +150,14 @@ export async function baseline(args: string[]) {
 				if (status === "indeterminate") gap(r, "calls", call);
 			});
 		}
+	}
+	await importOrders(lab, mode);
+}
+
+async function importOrders(lab: Lab, mode: string) {
+	const expected = mode === "historical" ? historical : corrected;
+	for (const selection of [{}, { project: "./tsconfig.json" }]) {
+		const label = selection.project ? "singular" : "default";
 		for (const [order, records, status] of [
 			["package first", [unknown, unresolved], expected.packageFirst],
 			["module first", [unresolved, unknown], expected.moduleFirst],

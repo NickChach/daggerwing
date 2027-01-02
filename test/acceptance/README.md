@@ -98,3 +98,25 @@ expectations to the same inputs. Before the evaluator fixes, expect six
 failures, one per selection form for the missing Backend mapper, the
 module-first import order and the loss of package evidence. As each defect is fixed, promote its corrected
 expectation to the default gate and keep the historical record in the contract.
+
+## Single-project evidence reconciliation (DAG-3)
+
+Run `npm run audit -- multi-project dag-3` from the repository root.
+This gate reuses the corrected MP-88 checks under both selection forms
+and excludes the missing-mapper work tracked by DAG-4. The default audit
+continues to reproduce the Phase I baseline until the evaluator changes.
+
+- MP-55 and MP-88 check conflicting import reasons and independent input
+  permutations. Repeated confirmed observations must not multiply violations.
+  Different source positions must survive.
+- MP-89 checks that a fallback and duplicate unresolved imports produce one
+  uncertain site and no confirmed dependency. A separate domain assertion
+  checks that the original observations remain recoverable. The test reads
+  `observations.unresolved` and `observations.fallbackEdges` on the internal
+  occurrence. Adapt that assertion if the evaluator stores provenance
+  differently. The version 1 JSON report still exposes a single site.
+- MP-90 checks exhaustive and partial call candidates, ordering of signatures,
+  implementation groups and diagnostics, and rejection of conflicting groups
+  for a single call in both input orders.
+- MP-92 checks that all four directed edges and their evidence survive in
+  one cyclic component group. Its representative path is A → B → A.
