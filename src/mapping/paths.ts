@@ -1,7 +1,5 @@
 import { dirname, relative, resolve } from "node:path";
-export function normal(path: string) {
-	return path.replace(/^\.\//, "");
-}
+import { normal } from "../policy.ts";
 export function rebase(root: string, config: string, source: string) {
 	return relative(root, resolve(root, dirname(config), source.replaceAll("\\", "/")));
 }

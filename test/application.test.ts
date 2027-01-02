@@ -117,3 +117,19 @@ test("relative project configurations resolve against the explicit root", () => 
 	expect(result.status).toBe("success");
 	expect(JSON.parse(result.output).components).toEqual([{ id: "app", files: ["src/app.ts"] }]);
 });
+
+test.each(["inspect", "check"] as const)("%s never silently falls back to one project for a list", (command) => {
+	const analyse = vi.fn();
+	const bytes = Buffer.from(JSON.stringify({
+		version: 1,
+		projects: ["./app/tsconfig.json"],
+		components: { app: { include: ["src/**"] } },
+		constraints: [],
+	}));
+	const result = run({ command, root: "/workspace", strict: true, bytes, analyse });
+	expect(analyse).not.toHaveBeenCalled();
+	expect(result.status).toBe("operational-error");
+	expect(JSON.parse(result.output).diagnostics).toMatchObject([
+		{ stage: "analysis", code: "UNSUPPORTED_PROJECT_LIST", path: "/projects" },
+	]);
+});

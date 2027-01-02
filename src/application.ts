@@ -1,5 +1,5 @@
 import { check } from "./conformance.ts";
-import { inspect, normal } from "./mapping.ts";
+import { inspect } from "./mapping.ts";
 import type { Command, Diagnostic, Evaluation, Graph, MappingResult, Status } from "./model.ts";
 import { validate } from "./policy.ts";
 import { formatReport } from "./reporting.ts";
@@ -33,7 +33,18 @@ export function run(request: Invocation) {
 		if (!policy) return finish("invalid-specification");
 		if (request.command === "validate") return finish("success");
 
-		const project = normal(policy.project ?? "tsconfig.json");
+		const { selection } = validated;
+		if (selection.reportVersion === 2) {
+			diagnostics.push({
+				stage: "analysis",
+				severity: "error",
+				code: "UNSUPPORTED_PROJECT_LIST",
+				path: "/projects",
+				message: "This build supports project lists for validation only.",
+			});
+			return finish("operational-error");
+		}
+		const [{ project }] = selection.projects;
 		const graph = request.analyse(project, diagnostics);
 		if (!graph) return finish("operational-error");
 		const result = inspect(policy, request.root, project, graph, diagnostics);

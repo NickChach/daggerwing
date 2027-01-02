@@ -1,11 +1,12 @@
 import { isAbsolute } from "node:path";
-import { alternatives, declaration, type Policy } from "./policy.ts";
+import { alternatives, declaration, normal, type Policy } from "./policy.ts";
 import type { Classification, Diagnostic, FileRecord, Graph, MappingResult, Ownership } from "./model.ts";
-import { included, matches, normal, rebase } from "./mapping/paths.ts";
+import { included, matches, rebase } from "./mapping/paths.ts";
 import { contentGaps } from "./mapping/content.ts";
 import { agreement, select } from "./mapping/selectors.ts";
 
-export { normal, rebase, included } from "./mapping/paths.ts";
+export { normal };
+export { rebase, included } from "./mapping/paths.ts";
 export { evaluate, agreement } from "./mapping/selectors.ts";
 
 function scopeOf(file: string, scope: Policy["scope"]): FileRecord["scope"] {

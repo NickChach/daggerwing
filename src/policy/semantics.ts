@@ -1,5 +1,5 @@
 import { alternatives, type Selector, type Policy, type Constraint } from "./schema.ts";
-import { declarations, ordered, type Diagnostic, type Kind, type Relationship } from "../model.ts";
+import { compare, declarations, ordered, type Diagnostic, type Kind, type Relationship } from "../model.ts";
 
 export const defaultRelationships = [
 	"IMPORTS",
@@ -100,6 +100,36 @@ function checkPairs(
 				message: kind + " cannot reach an allowed target.",
 			});
 }
+export function normal(path: string) {
+	return path.replace(/^\.\//, "");
+}
+
+function selectProjects(p: Policy, diagnostics: Diagnostic[]) {
+	if (!p.projects) {
+		const project = normal(p.project ?? "tsconfig.json");
+		return { reportVersion: 1, projects: [{ project, pointer: p.project ? "/project" : null }] } as const;
+	}
+
+	const first = new Map<string, string>();
+	const projects = p.projects.map((path, index) => {
+		const project = normal(path);
+		const pointer = "/projects/" + index;
+		const earlier = first.get(project);
+		if (earlier) {
+			diagnostics.push({
+				stage: "semantics",
+				severity: "error",
+				code: "DUPLICATE_PROJECT",
+				path: pointer,
+				message: "Configuration already selected at " + earlier + ".",
+			});
+		} else first.set(project, pointer);
+		return { project, pointer };
+	});
+	projects.sort((a, b) => compare(a.project, b.project));
+	return { reportVersion: 2, projects } as const;
+}
+
 export function semantics(p: Policy, diagnostics: Diagnostic[]) {
 	function reference(map: object | undefined, ids: string | string[] | undefined, path: string, constraint?: string) {
 		if (ids === undefined) return;
@@ -153,4 +183,5 @@ export function semantics(p: Policy, diagnostics: Diagnostic[]) {
 		}
 		checkPairs(c, path, diagnostics, componentCount);
 	});
+	return selectProjects(p, diagnostics);
 }

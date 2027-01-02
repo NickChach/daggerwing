@@ -191,12 +191,18 @@ Write one UTF-8 JSON object. The first three keys are required. All others are o
 | `components`      | A non-empty object mapping component IDs to [component definitions](#assign-files-to-components). | Required            |
 | `constraints`     | An array of [constraint objects](#define-constraints). Use `[]` to check the file mapping alone.  | Required            |
 | `project`         | A literal path string to one TypeScript configuration file.                                       | `"./tsconfig.json"` |
+| `projects`        | A non-empty array of configuration paths for validation only. Mutually exclusive with `project`.  | Use `project`       |
 | `scope`           | A [file selection object](#choose-which-files-to-govern).                                         | `{}`                |
 | `classifications` | An object mapping dimension IDs to [dimension definitions](#classify-files).                      | `{}`                |
 | `interfaces`      | An object mapping interface IDs to [interface definitions](#declare-public-interfaces).           | `{}`                |
 | `name`            | Text naming the policy.                                                                           | No name             |
 | `description`     | Text explaining the policy.                                                                       | No description      |
 | `$schema`         | Text used as an [editor hint](#editor-support). Daggerwing ignores it during evaluation.          | No hint             |
+
+In this development build, `-validate` accepts a list such as `"projects": ["tsconfig.json", "app/tsconfig.json"]` without
+opening either file. Paths are relative to the policy directory. A leading `./` is ignored when checking for duplicates, and
+case is preserved. If both selection keys are absent, Daggerwing uses `./tsconfig.json`. For `-inspect` and `-check`, use
+the singular form. These commands return exit code 4 for a valid list, even if it contains only one path.
 
 The following rules apply at every level.
 

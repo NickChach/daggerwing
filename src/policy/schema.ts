@@ -59,12 +59,13 @@ const constraint = z.discriminatedUnion("type", [
 	z.strictObject({ ...common, type: z.literal("access-through"), from: selector, interface: id }),
 	z.strictObject({ ...common, type: z.literal("acyclic"), components: list(id).optional(), relationships }),
 ]);
-export const policySchema = z.strictObject({
+const document = z.strictObject({
 	version: z.literal(1),
 	$schema: text.optional(),
 	name: text.optional(),
 	description,
 	project: path.optional(),
+	projects: list(path).optional(),
 	scope: z
 		.strictObject({
 			include: list(pattern).optional(),
@@ -76,6 +77,19 @@ export const policySchema = z.strictObject({
 	classifications: map(dimension).optional(),
 	interfaces: map(entry).optional(),
 	constraints: z.array(constraint),
+});
+
+// Zod cannot round-trip JSON Schema's "not". Keep both alternatives closed
+// so its intersection with the document also rejects unknown top-level keys.
+export const policySchema = document.refine((p) => p.project === undefined || p.projects === undefined, {
+	path: ["projects"],
+	message: "Choose either /project or /projects.",
+}).meta({
+	anyOf: ["project", "projects"].map((excluded) => ({
+		type: "object",
+		properties: Object.fromEntries(Object.keys(document.shape).map((key) => [key, key !== excluded])),
+		additionalProperties: false,
+	})),
 });
 export type Policy = z.infer<typeof policySchema>;
 export type Selector = z.infer<typeof selector>;
