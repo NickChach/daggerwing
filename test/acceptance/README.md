@@ -80,8 +80,12 @@ before plural selection is available.
   as a single graph to expose the invented cycle.
 - MP-47 uses a real missing reference to check partial inventory diagnostics.
   Restoring the referenced source must clear the gap and add one assigned file.
-- MP-63, MP-88 and MP-94 capture historical strict outcomes and controls
-  with default and explicit single-project selection.
+- MP-63 and MP-94 check exact selector counts under default and explicit
+  single-project selection. A missing mapper supplies no observed candidate.
+- MP-88 and MP-55 reverse the same two import records under both selections.
+  The local rules use only the open module reason. A separate package rule
+  makes both reasons relevant so the corrected audit can verify that both
+  survive and that the entire report is identical across permutations.
 
 For MP-36 and MP-37 the audit independently lists which projects supply each
 edge of the expected cycle. Only a project present in every list can support
@@ -90,7 +94,7 @@ edges would close the cycle. The positive control identifies A as the sole
 witness before checking the CLI's evidence.
 
 Run `npm run audit -- multi-project corrected` to apply the corrected
-expectations to the same inputs. Before the evaluator fixes, expect four
-failures, one per selection form for the missing Backend mapper and the
-module-first import order. As each defect is fixed, promote its corrected
+expectations to the same inputs. Before the evaluator fixes, expect six
+failures, one per selection form for the missing Backend mapper, the
+module-first import order and the loss of package evidence. As each defect is fixed, promote its corrected
 expectation to the default gate and keep the historical record in the contract.

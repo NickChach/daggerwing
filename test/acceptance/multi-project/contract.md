@@ -158,8 +158,10 @@ result so the user can decide which configuration, import or coverage problem to
 | MP-88 with package reason first | 3, both rules indeterminate and partial | Same verdicts, retain the distinct alternatives |
 | MP-88 with module reason first | 0, both rules satisfied and complete | 3, same evidence and decisions as the opposite order |
 | MP-88 with only the package reason | 0, both rules satisfied and complete | Unchanged |
+| MP-88 with an external package prohibition, both input orders | 3, partial, only the last reason survives | 3, partial, both original observations retained in the same order across runs |
 
-Strict inspection of MP-63 remains successful with both owners known. Missing declarations alone cannot prove an empty selector.
+Strict inspection of MP-63 remains successful with both owners known. The source matches once. The target matches once only in the callable control.
+Both selectors have zero observed uncertain candidates in all three states. Missing declarations alone cannot prove an empty selector.
 Neither counterexample establishes a violation. Preserve every unaffected version 1 fixture.
 
 ## Assertion map

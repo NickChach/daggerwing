@@ -130,7 +130,10 @@ export async function baseline(args: string[]) {
 				const inspection = lab.inspect(policy, response, 0, true);
 				assert.equal(inspection.summary.assignedFiles, 2);
 				assert.deepEqual(inspection.files[0].ownership, { state: "assigned", candidates: ["backend"] });
-				assert.equal(inspection.selections.find((s: Row) => s.side === "to").matches, Number(state === "callable"));
+				assert.deepEqual(inspection.selections, [
+					{ constraint: "calls", side: "from", matches: 1, uncertain: 0 },
+					{ constraint: "calls", side: "to", matches: Number(state === "callable"), uncertain: 0 },
+				]);
 				const status = state === "missing" ? expected.missing : state === "empty" ? "satisfied" : "indeterminate";
 				const { r } = evaluate(lab, policy, { response, strict: true, code: status === "satisfied" ? 0 : 3 }, { calls: status });
 				checkEnvelope(r);
@@ -152,12 +155,42 @@ export async function baseline(args: string[]) {
 					response: conflicting([...records]), strict: true, code: status === "satisfied" ? 0 : 3,
 				}, { direct: status, cycles: status });
 				checkEnvelope(r);
-				if (status === "indeterminate") for (const result of r.results) {
-					assert.ok(result.unresolved.some((site: Row) => site.reason === "unresolved-module" &&
-						site.file === "a.ts" && site.line === 1 && site.column === 8 && site.specifier === unknown.specifier));
+				if (status === "indeterminate") {
+					for (const result of r.results) assert.deepEqual(result.unresolved, [unresolved]);
 				}
 			});
 		}
+
+		// Both alternatives can hide a forbidden package. Only unresolved-module
+		// can hide the local dependency tested above.
+		await test("MP-88/55 " + mode + " " + label + " package evidence", () => {
+			const policy = {
+				...importPolicy, ...selection,
+				constraints: [{
+					id: "external", type: "forbid", scope: "external", relationships: ["IMPORTS"],
+					from: { component: "a" }, to: { package: "forbidden" },
+				}],
+			};
+			function check(records: typeof unknown[]) {
+				const { r } = evaluate(lab, policy, {
+					response: conflicting(records), strict: true, code: 3,
+				}, { external: "indeterminate" });
+				checkEnvelope(r);
+				return r;
+			}
+			const packageFirst = check([unknown, unresolved]);
+			const moduleFirst = check([unresolved, unknown]);
+			if (mode === "historical") {
+				assert.deepEqual(packageFirst.results[0].unresolved, [unresolved]);
+				assert.deepEqual(moduleFirst.results[0].unresolved, [unknown]);
+			} else {
+				assert.deepEqual(packageFirst, moduleFirst);
+				const sites = packageFirst.results[0].unresolved;
+				assert.equal(sites.length, 2);
+				assert.deepEqual(sites.find((site: Row) => site.reason === "unknown-package"), unknown);
+				assert.deepEqual(sites.find((site: Row) => site.reason === "unresolved-module"), unresolved);
+			}
+		});
 	}
 }
 
