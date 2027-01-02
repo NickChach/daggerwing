@@ -93,7 +93,7 @@ the whole cycle. Both split fixtures fail that test even though combining the
 edges would close the cycle. The positive control identifies A as the sole
 witness before checking the CLI's evidence.
 
-The default audit includes DAG-3, DAG-4 and DAG-5. The explicit `corrected` mode
+The default audit includes DAG-3 through DAG-6. The explicit `corrected` mode
 runs the same suite.
 
 ## Single-project call coverage (DAG-4)
@@ -147,3 +147,18 @@ assumes `validate(...).selection` contains `reportVersion` and an ordered
 `projects` list with `project` and `pointer` fields. Adapt that helper if the
 internal representation changes. Plural analysis and version 2 serialisation
 belong to later tickets.
+
+## Project analysis collection (DAG-6)
+
+Run `npm run audit -- multi-project dag-6` for MP-43–46, MP-51, MP-58–59
+and the model part of MP-81. The disposable Metalmark executable records
+starts and finishes, returns a different response for each requested config
+and emits distinct stderr markers. A separate control verifies the adapter
+against each response. Two real compiler fixtures check alias resolution
+and solution-only diagnostics.
+
+The `outcomes` helper assumes `run(...).analysis` holds `consistency` and an
+ordered `projects` array. Each outcome carries its normalised `project`,
+its own `diagnostics` and a `graph` only when usable. Adapt the helper if
+the internal representation differs. The tests do not require rendered
+aggregate reports, mapping or rule evaluation.

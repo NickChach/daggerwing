@@ -57,11 +57,19 @@ export function instrument(base: string, build: string) {
 		`#!/usr/bin/env node
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
+import { resolve } from "node:path";
 const args = process.argv.slice(2);
 const log = process.env.AUDIT_LOG;
 appendFileSync(log + "/calls", JSON.stringify({args,cwd:process.cwd()})+"\\n");
 const mode = process.env.AUDIT_MODE;
-if (mode === "real") {
+if (mode === "projects") {
+	const project = resolve(args[args.indexOf("-project") + 1]);
+	const response = JSON.parse(readFileSync(log + "/responses", "utf8"))[project];
+	console.error(response.stderr);
+	process.stdout.write(response.stdout);
+	process.exitCode = response.exit;
+	process.on("exit", () => appendFileSync(log + "/calls", JSON.stringify({finished:project})+"\\n"));
+} else if (mode === "real") {
 	const child = spawnSync(${JSON.stringify(resolve(dirname(pkg), bin))},args,{maxBuffer:64*1024*1024});
 	if (child.error) throw child.error;
 	writeFileSync(log+"/raw",child.stdout);
