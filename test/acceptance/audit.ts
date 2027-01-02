@@ -11,7 +11,7 @@ const phaseIICounts = [4, 4, 2, 3, 22, 7];
 async function audit() {
 	const phase = process.argv[2];
 	if (process.argv.length !== 3 || (phase !== "phase-i" && phase !== "phase-ii")) {
-		console.error("Usage: npm run audit -- phase-i | phase-ii | multi-project [corrected | dag-3 | dag-4]");
+		console.error("Usage: npm run audit -- phase-i | phase-ii | multi-project [corrected | dag-3 | dag-4 | dag-5]");
 		return 1;
 	}
 	const first = phase === "phase-i";

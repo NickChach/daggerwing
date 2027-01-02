@@ -93,7 +93,7 @@ the whole cycle. Both split fixtures fail that test even though combining the
 edges would close the cycle. The positive control identifies A as the sole
 witness before checking the CLI's evidence.
 
-The default audit includes DAG-3 and DAG-4. The explicit `corrected` mode
+The default audit includes DAG-3, DAG-4 and DAG-5. The explicit `corrected` mode
 runs the same suite.
 
 ## Single-project call coverage (DAG-4)
@@ -134,3 +134,16 @@ and excludes the missing-mapper work tracked by DAG-4.
   supply separate candidate bounds at the same position.
 - MP-92 checks that all four directed edges and their evidence survive in
   one cyclic component group. Its representative path is A → B → A.
+
+## Policy project selection (DAG-5)
+
+Run `npm run audit -- multi-project dag-5` for the selection cases from
+MP-01 through MP-08 and the no-analysis checks from MP-59. The CLI harness
+records analyser calls and leaves configuration files absent during validation.
+The schema checks replay the Phase I fixtures alongside the new selection forms.
+
+MP-03 and MP-08 inspect the Policy result before analysis. The test adapter
+assumes `validate(...).selection` contains `reportVersion` and an ordered
+`projects` list with `project` and `pointer` fields. Adapt that helper if the
+internal representation changes. Plural analysis and version 2 serialisation
+belong to later tickets.
