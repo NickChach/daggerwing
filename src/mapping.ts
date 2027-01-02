@@ -2,6 +2,7 @@ import { isAbsolute } from "node:path";
 import { alternatives, declaration, type Policy } from "./policy.ts";
 import type { Classification, Diagnostic, FileRecord, Graph, MappingResult, Ownership } from "./model.ts";
 import { included, matches, normal, rebase } from "./mapping/paths.ts";
+import { contentGaps } from "./mapping/content.ts";
 import { agreement, select } from "./mapping/selectors.ts";
 
 export { normal, rebase, included } from "./mapping/paths.ts";
@@ -140,7 +141,11 @@ function classify(p: Policy, files: FileRecord[], issues: Diagnostic[]) {
 	});
 }
 
-export type Bindings = MappingResult & { bySource: ReadonlyMap<string, FileRecord>; gaps: InventoryGaps };
+export type Bindings = MappingResult & {
+	bySource: ReadonlyMap<string, FileRecord>;
+	gaps: InventoryGaps;
+	content: ReturnType<typeof contentGaps>;
+};
 type InventoryGaps = { unbounded: boolean; missing: Set<string> };
 function interfaces(p: Policy, files: FileRecord[], gaps: InventoryGaps, issues: Diagnostic[]) {
 	const paths = new Map(files.map((f) => [f.file, f]));
@@ -292,15 +297,17 @@ export function inspect(
 			});
 	}
 	const classifications = classify(p, files, issues);
+	const content = contentGaps(root, g, bySource);
 	return {
 		project,
 		bySource,
+		content,
 		gaps,
 		summary,
 		files,
 		members,
 		classifications,
 		interfaces: interfaces(p, files, gaps, issues),
-		selections: select(p, root, g, bySource, issues),
+		selections: select(p, root, g, bySource, content, issues),
 	};
 }

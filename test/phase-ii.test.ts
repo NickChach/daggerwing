@@ -223,6 +223,51 @@ test("a local declaration bounds direct and cycle uncertainty even without an in
 	for (const result of unlocated.results) expect(result.status).toBe("indeterminate");
 });
 
+test("an absent declaration retains its rebased path without acquiring a component", () => {
+	const rule = { ...imports, relationships: ["CALLS"], from: { component: "a" } };
+	const r = check([
+		{ ...rule, id: "file", to: { file: "b.ts", kind: "function" } },
+		{ ...rule, id: "owner", to: { component: "b", kind: "function" } },
+	], {
+		configPath: "config/tsconfig.json", sourceFiles: ["../a.ts"], nodes: [],
+		unresolved: [{
+			kind: "CALLS", destination: "project-local", reason: "no-local-target",
+			file: "../a.ts", line: 2, column: 1, endLine: 2, endColumn: 4,
+			evidence: { basis: "unindexed-declaration", declaration: { file: "../b.ts", line: 1, column: 1 } },
+		}],
+	});
+	expect(r.results).toMatchObject([
+		{ constraint: "file", status: "indeterminate", unresolved: [
+			{ file: "a.ts", evidence: { declaration: { file: "b.ts" } } },
+		] },
+		{ constraint: "owner", status: "satisfied", coverage: "complete" },
+	]);
+	expect(r.findings).toEqual([]);
+});
+
+test("a parse gap can hide a named callable only in a matching layer", () => {
+	const classifications = { layer: { values: {
+		service: { include: ["b.ts"] }, domain: { include: ["c.ts"] },
+	} } };
+	const rules = ["domain", "service"].map(id => ({
+		...imports, id, relationships: ["CALLS"], from: { component: "a" },
+		to: { classification: { layer: id }, kind: "function", name: "refund" },
+	}));
+	const r = check(rules, {
+		diagnostics: [{ code: "TS1005", file: "b.ts", severity: "error", message: "Missing token" }],
+		unresolved: [{
+			kind: "CALLS", destination: "dynamic", reason: "no-local-target",
+			file: "a.ts", line: 2, column: 1, endLine: 2, endColumn: 4,
+		}],
+	}, components, classifications);
+	expect(r.results).toMatchObject([
+		{ constraint: "domain", status: "satisfied", coverage: "complete" },
+		{ constraint: "service", status: "indeterminate", coverage: "partial" },
+	]);
+	expect(r.diagnostics.filter((d: { code: string }) => d.code === "EMPTY_SELECTION"))
+		.toMatchObject([{ constraint: "domain" }]);
+});
+
 test("only project-relative signature paths are rebased, and signatures never select a runtime target", () => {
 	const signature = { origin: "project-local", file: "../a.ts", kind: "FunctionType", line: 1, column: 1 } as const;
 	const library = { ...signature, origin: "standard-library", file: "lib.es5.d.ts" } as const;

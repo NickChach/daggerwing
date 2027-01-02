@@ -191,7 +191,8 @@ function cycleCoverage(
 		const owner = element.record?.ownership;
 		if (!owner || !eligible(owner) || !usable(owner)) continue;
 		if (element.kind === "file") files.add(vertex(owner));
-		if (canReceive(element.kind, "CALLS")) callable.add(vertex(owner));
+		if (canReceive(element.kind, "CALLS") ||
+			(element.kind === "file" && index.bindings.content.files.has(element.record!))) callable.add(vertex(owner));
 	}
 	const unknown = new Map<Vertex, Map<string, { sites: Unresolved[]; edges: PossibleEdge[] }>>();
 	for (const { source, site, targetFile, candidates } of index.unresolved) {
@@ -213,7 +214,8 @@ function cycleCoverage(
 		if (!unknown.has(from)) unknown.set(from, new Map());
 		const byTarget = unknown.get(from)!;
 		const local = site.kind === "CALLS" && site.destination === "project-local";
-		const key = bounded ? JSON.stringify(bounded.map((e) => e.id)) : local ? "project-local" : site.kind;
+		const key = candidates ? JSON.stringify(candidates.map((e) => e.id))
+			: targetFile ? "file:" + targetFile.path : local ? "project-local" : site.kind;
 		if (!byTarget.has(key)) {
 			const edges: PossibleEdge[] = [];
 			const targets = owners ? new Set(owners.filter(usable).map(vertex)) : site.kind === "IMPORTS" || local ? files : callable;

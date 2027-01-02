@@ -29,20 +29,6 @@ function mayHideLocalCall({ destination, reason, evidence }: Extract<Unresolved,
 		(s.kind === "FunctionType" || s.kind === "CallSignature" || s.kind === "MethodSignature"));
 }
 
-// Metalmark reports disabled or failed content mapping separately from missing
-// inventory. The file can still be owned while its outgoing evidence is missing.
-const mapperFailures = new Set([
-	"TS18068", "TS18099", "TS18069", "TS18073", "TS18081", "TS18082", "TS18083",
-	"vue6", "vue7", "MISSING_SOURCE_MAPPING",
-]);
-
-// Metalmark reports diagnostic codes without a parser phase. Limit this to
-// syntax failures that can swallow source text or disrupt parser recovery.
-const parseFailures = new Set([
-	"TS1002", "TS1003", "TS1005", "TS1010", "TS1109", "TS1127", "TS1128",
-	"TS1136", "TS1160", "TS1161", "TS1381", "TS17002", "TS17008", "TS17014", "TS17015",
-]);
-
 export function evidence(root: string, graph: Graph, bindings: Bindings) {
 	const path = (file: string) => rebase(root, graph.configPath, file);
 	const signature = (s: CallSignature) => s.origin === "project-local" ? { ...s, file: path(s.file) } : s;
@@ -97,13 +83,14 @@ export function evidence(root: string, graph: Graph, bindings: Bindings) {
 			}
 			const declaration = site.kind === "CALLS" && site.from ? nodes.get(site.from) : undefined;
 			const targetFile = site.kind === "CALLS" && site.destination === "project-local" && site.evidence?.declaration
-				? files.get(site.evidence.declaration.file) : undefined;
+				? bindings.content.localTargets.get(site.evidence.declaration.file)
+				: undefined;
 			const candidates = site.kind === "CALLS" && site.implementation?.exhaustive
 				? site.implementation.candidates.map((c) => nodes.get(c.id)!) : undefined;
 			site.file = file.record.file;
 			if (site.kind === "CALLS" && site.evidence?.declaration) {
 				const location = site.evidence.declaration;
-				site.evidence.declaration = { ...location, file: path(location.file) };
+				site.evidence.declaration = { ...location, file: targetFile?.path ?? path(location.file) };
 			}
 			unresolved.push({ site, source: declaration?.record === file.record ? declaration : file, targetFile, candidates, observations });
 		}
@@ -111,11 +98,9 @@ export function evidence(root: string, graph: Graph, bindings: Bindings) {
 	unresolved.sort((a, b) => byLocation(a.site, b.site) || compare(identity(a.site), identity(b.site)) ||
 		compare(a.source.id, b.source.id) || compare(JSON.stringify(a.site), JSON.stringify(b.site)));
 	const gaps = { unbounded: bindings.gaps.unbounded, missing: new Set(bindings.gaps.missing) };
-	for (const diagnostic of graph.diagnostics ?? []) {
-		if (!mapperFailures.has(diagnostic.code) && !parseFailures.has(diagnostic.code)) continue;
-		const file = diagnostic.file && files.get(diagnostic.file);
-		if (!file) gaps.unbounded = true;
-		else if (file.record?.ownership) gaps.missing.add(file.record.file);
+	if (bindings.content.unbounded) gaps.unbounded = true;
+	for (const record of bindings.content.files) {
+		if (record.ownership) gaps.missing.add(record.file);
 	}
 	return { elements, occurrences, unresolved, bindings, gaps };
 }

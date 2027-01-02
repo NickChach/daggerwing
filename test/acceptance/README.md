@@ -93,15 +93,13 @@ the whole cycle. Both split fixtures fail that test even though combining the
 edges would close the cycle. The positive control identifies A as the sole
 witness before checking the CLI's evidence.
 
-The default audit includes DAG-3 and keeps the historical missing-mapper
-expectation. Run `npm run audit -- multi-project corrected` to apply the
-DAG-4 expectations too.
+The default audit includes DAG-3 and DAG-4. The explicit `corrected` mode
+runs the same suite.
 
 ## Single-project call coverage (DAG-4)
 
 Run `npm run audit -- multi-project dag-4` for the focused acceptance tests.
-This mode and `corrected` exercise the proposed behaviour before implementation.
-The default audit retains the historical MP-63 result.
+The default audit runs these same cases alongside the other fixtures.
 
 - MP-63 and MP-94 separate missing callers from missing destinations. The
   explicit `project` cases record the single-project half of MP-84.

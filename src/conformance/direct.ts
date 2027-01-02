@@ -12,7 +12,7 @@ function not(value: Truth) {
 	return value === undefined ? undefined : !value;
 }
 
-function scopeOf(scope: string | undefined, source: Endpoint, target: Endpoint): Truth {
+function scopeOf(scope: string | undefined, source: Endpoint, target: Pick<Endpoint, "kind" | "record">): Truth {
 	if (scope === "external") return target.kind === "package";
 	if (!scope || scope === "all") return true;
 	const a = source.record?.ownership, b = target.record?.ownership;
@@ -43,8 +43,8 @@ function predicate(rule: Rule, policy: Policy) {
 // An unindexed local declaration can identify a file without identifying
 // a graph node. Apply known file predicates and leave its name and kind open.
 const callTargets = elementKinds.filter((kind) => canReceive(kind, "CALLS"));
-function localCallGap(rule: Rule, source: Endpoint, file: Endpoint) {
-	if (rule.type === "access-through" || scopeOf(rule.scope, source, file) === false) return false;
+function localCallGap(rule: Rule, source: Endpoint, file: Pick<Endpoint, "path" | "record">) {
+	if (rule.type === "access-through" || scopeOf(rule.scope, source, { kind: "file", record: file.record }) === false) return false;
 	if ("all" in rule.to) return rule.type === "forbid";
 	const { name, ...selector } = rule.to;
 	return callTargets.some((kind) => {
@@ -128,7 +128,10 @@ export function direct(rule: Rule, policy: Policy, index: EvidenceIndex) {
 		const owner = source.record!.ownership!;
 		const key = owner.state === "assigned" ? owner.candidates[0] : owner;
 		if (!callbacks.has(key)) {
-			callbacks.set(key, index.elements.some((e) => canReceive(e.kind, "CALLS") && rejects(source, e) !== false));
+			const observed = index.elements.some((e) => canReceive(e.kind, "CALLS") && rejects(source, e) !== false);
+			const hidden = !observed && [...index.bindings.content.files].some((record) =>
+				localCallGap(rule, source, { path: record.file, record }));
+			callbacks.set(key, observed || hidden);
 		}
 		return callbacks.get(key);
 	}

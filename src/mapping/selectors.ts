@@ -1,5 +1,6 @@
-import { alternatives, declaration, type Selector, type Policy } from "../policy.ts";
-import type { Classification, Diagnostic, FileRecord, Graph, Kind, Ownership } from "../model.ts";
+import { alternatives, canReceive, declaration, type Selector, type Policy } from "../policy.ts";
+import { declarations, type Classification, type Diagnostic, type FileRecord, type Graph, type Kind, type Ownership } from "../model.ts";
+import type { contentGaps } from "./content.ts";
 import { matches, rebase } from "./paths.ts";
 
 export function agreement(binding: Ownership | Classification, ids: string[]): boolean | undefined {
@@ -26,7 +27,34 @@ export function evaluate(s: Selector, e: Element): boolean | undefined {
 	}
 	return tests.includes(false) ? false : tests.includes(undefined) ? undefined : true;
 }
-export function select(p: Policy, root: string, g: Graph, files: Map<string, FileRecord>, diagnostics: Diagnostic[]) {
+
+// Unknown declaration names cannot exclude a match. Keep the known file predicates.
+function couldHide(selector: Selector, path: string, record: FileRecord | undefined, callable: boolean) {
+	if ("all" in selector) return true;
+	const { name, ...filters } = selector;
+	return declarations.some(kind => (!callable || canReceive(kind, "CALLS")) &&
+		evaluate(filters, { kind, path, record }) !== false);
+}
+
+export function select(
+	p: Policy, root: string, g: Graph, files: Map<string, FileRecord>,
+	content: ReturnType<typeof contentGaps>, diagnostics: Diagnostic[],
+) {
+	function incomplete(selector: Selector, side: "from" | "to") {
+		if (content.unbounded && ("all" in selector || (!selector.package &&
+			(!selector.kind || alternatives(selector.kind).some(declaration))))) return true;
+		for (const record of content.files) {
+			if (side === "from" && !record.ownership) continue;
+			if (couldHide(selector, record.file, record, false)) return true;
+		}
+		if (side === "to") {
+			for (const { path, record } of content.localTargets.values()) {
+				if (couldHide(selector, path, record, true)) return true;
+			}
+		}
+		return false;
+	}
+
 	// Only a guessed path may exist for a relative import. An independent
 	// resolution or inventory entry establishes the element even if another
 	// import of the same path fell back.
@@ -67,7 +95,7 @@ export function select(p: Policy, root: string, g: Graph, files: Map<string, Fil
 				else if (result) matches++;
 			}
 			selections.push({ constraint: c.id, side, matches, uncertain });
-			if (!matches && !uncertain)
+			if (!matches && !uncertain && !incomplete(s, side))
 				diagnostics.push({
 					stage: "binding",
 					code: "EMPTY_SELECTION",

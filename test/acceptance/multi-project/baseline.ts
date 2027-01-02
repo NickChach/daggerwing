@@ -23,12 +23,14 @@ function support(ring: string[], graphs: Record<string, { from: string; to: stri
 }
 
 export async function baseline(args: string[]) {
-	const mode = args[0] ?? "historical";
-	assert.ok(["historical", "corrected", "dag-3", "dag-4"].includes(mode) && args.length <= 1);
+	const mode = args[0] ?? "corrected";
+	assert.ok(["corrected", "dag-3", "dag-4"].includes(mode) && args.length <= 1);
 	using temp = mkdtempDisposableSync(join(tmpdir(), "daggerwing-mp-"));
 	const lab = new Lab(temp.path, instrument(temp.path, prepare(temp.path)));
-	if (mode !== "dag-3") await backendCoverage(lab, mode);
-	if (mode !== "historical" && mode !== "dag-3") await callCoverage(lab);
+	if (mode !== "dag-3") {
+		await backendCoverage(lab, mode);
+		await callCoverage(lab);
+	}
 	if (mode === "dag-4") return;
 	await importOrders(lab);
 	await reconciliation(lab);
@@ -127,7 +129,6 @@ export async function baseline(args: string[]) {
 }
 
 async function backendCoverage(lab: Lab, mode: string) {
-	const missing = mode === "historical" ? "satisfied" : "indeterminate";
 	for (const selection of [{}, { project: "./tsconfig.json" }]) {
 		const label = selection.project ? "singular" : "default";
 		for (const state of ["missing", "empty", "callable"] as const) {
@@ -141,7 +142,7 @@ async function backendCoverage(lab: Lab, mode: string) {
 					{ constraint: "calls", side: "from", matches: 1, uncertain: 0 },
 					{ constraint: "calls", side: "to", matches: Number(state === "callable"), uncertain: 0 },
 				]);
-				const status = state === "missing" ? missing : state === "empty" ? "satisfied" : "indeterminate";
+				const status = state === "empty" ? "satisfied" : "indeterminate";
 				const { r } = evaluate(lab, policy, { response, strict: true, code: status === "satisfied" ? 0 : 3 }, { calls: status });
 				checkEnvelope(r);
 				for (const output of [inspection, r]) {
