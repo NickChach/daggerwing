@@ -221,14 +221,7 @@ function interfaces(p: Policy, files: FileRecord[], gaps: InventoryGaps, issues:
 	});
 }
 const inventoryGaps = new Set(["TS6053", "TS18003", "TS5083", "TS5012", "SOLUTION_CONFIG"]);
-export function inspect(
-	p: Policy,
-	root: string,
-	project: string,
-	g: Graph,
-	issues: Diagnostic[],
-): Bindings {
-	if (!isAbsolute(root)) throw new Error("The architectural root must be absolute.");
+export function analysisDiagnostics(p: Policy, root: string, g: Graph, issues: Diagnostic[]): InventoryGaps {
 	const gaps: InventoryGaps = { unbounded: false, missing: new Set() };
 	for (const origin of g.diagnostics ?? []) {
 		const file = origin.file ? rebase(root, g.configPath, origin.file) : undefined;
@@ -248,7 +241,9 @@ export function inspect(
 			code: "ANALYSER_DIAGNOSTIC",
 			stage: "analysis",
 			severity: origin.severity,
-			message: origin.message,
+			message: origin.code === "SOLUTION_CONFIG"
+				? "Select the referenced implementation configurations explicitly in the policy."
+				: origin.message,
 			file,
 			line: origin.line,
 			column: origin.column,
@@ -256,6 +251,18 @@ export function inspect(
 			...(gap ? { coverageGap: true } : {}),
 		});
 	}
+	return gaps;
+}
+
+export function inspect(
+	p: Policy,
+	root: string,
+	project: string,
+	g: Graph,
+	issues: Diagnostic[],
+): Bindings {
+	if (!isAbsolute(root)) throw new Error("The architectural root must be absolute.");
+	const gaps = analysisDiagnostics(p, root, g, issues);
 	if (gaps.unbounded || gaps.missing.size)
 		issues.push({
 			stage: "binding",

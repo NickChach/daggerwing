@@ -9,6 +9,11 @@ import {
 const name = z.string().min(1);
 const coordinate = z.int().positive();
 const location = { file: name, line: coordinate, column: coordinate };
+function validRange(site: { line: number; column: number; endLine?: number; endColumn?: number }) {
+	if (site.endLine === undefined || site.endColumn === undefined)
+		return site.endLine === undefined && site.endColumn === undefined;
+	return site.endLine > site.line || (site.endLine === site.line && site.endColumn > site.column);
+}
 const diagnostic = z.looseObject({
 	code: name,
 	severity: z.enum(["warning", "error"]),
@@ -51,7 +56,7 @@ const unresolved = z.discriminatedUnion("kind", [
 		reason: z.enum(["unsupported-scope", "no-local-target"]),
 		destination: z.enum(callDestinations),
 		evidence: callEvidence.optional(),
-	}),
+	}).refine(validRange),
 ]);
 const implementation = z.object({
 	...site, endLine: coordinate, endColumn: coordinate,
@@ -62,7 +67,7 @@ const implementation = z.object({
 	limitations: z.array(name).optional(),
 }).refine((group) => {
 	const count = group.candidates.length;
-	if (group.endLine < group.line || (group.endLine === group.line && group.endColumn <= group.column)) return false;
+	if (!validRange(group)) return false;
 	if (new Set(group.candidates.map((c) => c.id)).size !== count) return false;
 	if (group.exhaustive) {
 		return !group.limitations?.length && count > 0 && group.resolution === (count === 1 ? "resolved" : "alternatives");
@@ -80,11 +85,7 @@ const evidence = z.looseObject({
 			resolution: z.enum(["typescript", "relative-path", "mdx-declaration", "node-builtin"]),
 		})
 		.optional(),
-}).refine(site => {
-	if (site.endLine === undefined || site.endColumn === undefined)
-		return site.endLine === undefined && site.endColumn === undefined;
-	return site.endLine > site.line || (site.endLine === site.line && site.endColumn > site.column);
-});
+}).refine(validRange);
 const edge = z
 	.looseObject({ from: name, to: name, kind: z.enum(relationshipKinds), evidence: z.array(evidence).min(1) })
 	.refine((e) => e.evidence.every((site) => (e.kind === "IMPORTS") === (site.import !== undefined)));

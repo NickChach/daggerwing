@@ -70,8 +70,7 @@ The following details are provisional test conventions for the parts of
 Run `npm run audit -- multi-project` from the repository root. Full CI
 runs this baseline alongside the Phase I and Phase II audits. The
 [contract](multi-project/contract.md) maps MP-01 through MP-94 to future
-assertions. This audit checks that map and establishes the following fixtures
-before plural selection is available.
+assertions. This audit checks that map and establishes the following fixtures.
 
 - MP-10, MP-20, MP-35 and MP-36 run Metalmark on two configurations and
   verify the inventories and import resolutions before replaying each graph
@@ -145,8 +144,7 @@ The schema checks replay the Phase I fixtures alongside the new selection forms.
 MP-03 and MP-08 inspect the Policy result before analysis. The test adapter
 assumes `validate(...).selection` contains `reportVersion` and an ordered
 `projects` list with `project` and `pointer` fields. Adapt that helper if the
-internal representation changes. Plural analysis and version 2 serialisation
-belong to later tickets.
+internal representation changes. DAG-6 covers analysis of the selected list.
 
 ## Project analysis collection (DAG-6)
 

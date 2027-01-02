@@ -85,7 +85,7 @@ export function humanReport(status: Status, diagnostics: Diagnostic[], report?: 
 	}
 	for (const d of diagnostics) {
 		const context = d.file ? [d.file, d.line, d.column].filter(Boolean).join(":") : d.path;
-		lines.push([d.code, context, d.message].filter(Boolean).join(" "));
+		lines.push([d.code, d.project, context, d.message].filter(Boolean).join(" "));
 	}
 	return lines.join("\n");
 }

@@ -1,8 +1,39 @@
 import { check } from "./conformance.ts";
-import { inspect } from "./mapping.ts";
-import type { Command, Diagnostic, Evaluation, Graph, MappingResult, Status } from "./model.ts";
-import { validate } from "./policy.ts";
+import { analysisDiagnostics, inspect } from "./mapping.ts";
+import type { Analysis, ProjectAnalysis, Command, Diagnostic, Evaluation, Graph, MappingResult, Status } from "./model.ts";
+import { validate, type Policy } from "./policy.ts";
 import { formatReport } from "./reporting.ts";
+
+type Analyser = (project: string, diagnostics: Diagnostic[], plural?: boolean) => Graph | undefined;
+
+function collect(
+	projects: readonly { project: string; pointer: string }[],
+	policy: Policy,
+	root: string,
+	analyse: Analyser,
+): Analysis {
+	const outcomes: ProjectAnalysis[] = [];
+	for (const { project, pointer } of projects) {
+		const diagnostics: Diagnostic[] = [];
+		try {
+			const graph = analyse(project, diagnostics, true);
+			if (graph) {
+				analysisDiagnostics(policy, root, graph, diagnostics);
+				outcomes.push({ project, pointer, diagnostics, status: "success", graph });
+				continue;
+			}
+			if (!diagnostics.some(d => d.severity === "error"))
+				diagnostics.push({ stage: "analysis", severity: "error", code: "ANALYSIS_FAILED", message: "No graph returned." });
+		} catch (error) {
+			diagnostics.push({
+				stage: "analysis", severity: "error", code: "ANALYSIS_FAILED",
+				message: error instanceof Error ? error.message : String(error),
+			});
+		}
+		outcomes.push({ project, pointer, diagnostics, status: "operational-error" });
+	}
+	return { consistency: { input: "live", commonSnapshot: "unverified" }, projects: outcomes };
+}
 
 type Invocation = (
 	| { command: Command | null; error: Diagnostic }
@@ -12,15 +43,16 @@ type Invocation = (
 			bytes: Buffer;
 			root: string;
 			strict: boolean;
-			analyse: (project: string, diagnostics: Diagnostic[]) => Graph | undefined;
+			analyse: Analyser;
 	  }) & { human?: boolean };
 
 export function run(request: Invocation) {
 	const diagnostics: Diagnostic[] = [];
 	let version: number | null = null;
+	let analysis: Analysis | undefined;
 	function finish(status: Status, result?: MappingResult, evaluations?: Evaluation[]) {
 		const output = formatReport(request.command, status, version, diagnostics, result, evaluations, request.human);
-		return { status, output };
+		return { status, output, analysis };
 	}
 	if ("error" in request) {
 		diagnostics.push(request.error);
@@ -35,13 +67,18 @@ export function run(request: Invocation) {
 
 		const { selection } = validated;
 		if (selection.reportVersion === 2) {
-			diagnostics.push({
-				stage: "analysis",
-				severity: "error",
-				code: "UNSUPPORTED_PROJECT_LIST",
-				path: "/projects",
-				message: "This build supports project lists for validation only.",
-			});
+			analysis = collect(selection.projects, policy, request.root, request.analyse);
+			for (const outcome of analysis.projects) {
+				for (const issue of outcome.diagnostics)
+					diagnostics.push({ ...issue, project: outcome.project, path: issue.path ?? outcome.pointer });
+			}
+			// Collection alone cannot establish a successful inspection or check.
+			if (analysis.projects.every(p => p.status === "success")) {
+				diagnostics.push({
+					stage: "analysis", severity: "error", code: "AGGREGATE_REPORT_UNAVAILABLE", path: "/projects",
+					message: "Project analysis completed. Aggregate inspection and checking are not yet available.",
+				});
+			}
 			return finish("operational-error");
 		}
 		const [{ project }] = selection.projects;

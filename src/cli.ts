@@ -12,6 +12,12 @@ const exitCodes: Record<Status, number> = {
 	"operational-error": 4,
 };
 
+function forwardError(project: string, data: Uint8Array) {
+	const label = JSON.stringify(project);
+	const lines = Buffer.from(data).toString("utf8").replace(/\r?\n$/, "").split(/\r?\n/);
+	for (const line of lines) process.stderr.write(`[${label}] ${line}\n`);
+}
+
 function invoke(args: string[]) {
 	const commands = args.filter((a) => a === "-inspect" || a === "-validate" || a === "-check");
 	const command = commands.length === 1 ? commands[0].slice(1) as Command : null;
@@ -54,7 +60,10 @@ function invoke(args: string[]) {
 		bytes,
 		root: process.cwd(),
 		strict: args.includes("-strict"),
-		analyse: (project, diagnostics) => analyse(project, diagnostics, (data) => process.stderr.write(data)),
+		analyse: (project, diagnostics, plural) => analyse(project, diagnostics, (data) => {
+			if (plural) forwardError(project, data);
+			else process.stderr.write(data);
+		}),
 	});
 }
 

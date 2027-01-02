@@ -21,7 +21,7 @@ function evidence(root: string, project: string) {
 	};
 }
 
-type Failure = "exit" | "malformed" | "mismatch" | "reference" | "coordinate";
+type Failure = "exit" | "malformed" | "mismatch" | "reference" | "coordinate" | "reversed";
 
 function fixture(lab: Lab, failures: Record<string, Failure> = {}) {
 	const root = mkdtempSync(join(lab.base, "collection-"));
@@ -29,11 +29,15 @@ function fixture(lab: Lab, failures: Record<string, Failure> = {}) {
 	const responses: Row = {};
 	for (const project of [a, b]) {
 		put(join(root, project), config);
-		const graph = evidence(root, project);
+		const graph: Row = evidence(root, project);
 		const failure = failures[project];
 		if (failure === "mismatch") graph.configPath = join(root, project === a ? b : a);
 		if (failure === "reference") graph.edges[0].to = "absent";
 		if (failure === "coordinate") graph.edges[0].evidence[0].column = 0;
+		if (failure === "reversed") graph.unresolved = [{
+			kind: "CALLS", destination: "dynamic", reason: "no-local-target",
+			file: "../shared.ts", line: 2, column: 8, endLine: 2, endColumn: 4,
+		}];
 		responses[join(root, project)] = {
 			stdout: failure === "malformed" ? "{broken" : JSON.stringify(graph),
 			stderr: project === a ? "first-sentinel" : "second-sentinel",
@@ -88,7 +92,7 @@ export async function collection(lab: Lab, build: string) {
 	const real = await import(pathToFileURL(join(build, "dist/metalmark.js")).href);
 
 	await test("adapter control distinguishes usable output from each failed response", () => {
-		for (const failure of ["exit", "malformed", "mismatch", "reference", "coordinate"] as const) {
+		for (const failure of ["exit", "malformed", "mismatch", "reference", "coordinate", "reversed"] as const) {
 			const root = fixture(lab, { [a]: failure });
 			const diagnostics: Row[] = [];
 			const graph = instrumented(root, () => analyse(join(root, a), diagnostics, () => {}));

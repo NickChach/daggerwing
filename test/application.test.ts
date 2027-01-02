@@ -119,7 +119,7 @@ test("relative project configurations resolve against the explicit root", () => 
 });
 
 test.each(["inspect", "check"] as const)("%s never silently falls back to one project for a list", (command) => {
-	const analyse = vi.fn();
+	const analyse = vi.fn((configPath: string) => ({ configPath, sourceFiles: ["app.ts"], nodes: [], edges: [] }));
 	const bytes = Buffer.from(JSON.stringify({
 		version: 1,
 		projects: ["./app/tsconfig.json"],
@@ -127,9 +127,33 @@ test.each(["inspect", "check"] as const)("%s never silently falls back to one pr
 		constraints: [],
 	}));
 	const result = run({ command, root: "/workspace", strict: true, bytes, analyse });
-	expect(analyse).not.toHaveBeenCalled();
+	expect(analyse.mock.calls.map(([project]) => project)).toEqual(["app/tsconfig.json"]);
+	expect(result.analysis?.projects).toMatchObject([
+		{ project: "app/tsconfig.json", pointer: "/projects/0", status: "success", graph: { sourceFiles: ["app.ts"] } },
+	]);
 	expect(result.status).toBe("operational-error");
 	expect(JSON.parse(result.output).diagnostics).toMatchObject([
-		{ stage: "analysis", code: "UNSUPPORTED_PROJECT_LIST", path: "/projects" },
+		{ stage: "analysis", code: "AGGREGATE_REPORT_UNAVAILABLE", path: "/projects" },
+	]);
+});
+
+test("project failures retain their authored pointers and do not leak into later diagnostics", () => {
+	const bytes = Buffer.from(JSON.stringify({
+		version: 1, projects: ["z.json", "./a.json", "b.json"],
+		components: { app: { include: ["**"] } }, constraints: [],
+	}));
+	const result = run({
+		command: "check", root: "/workspace", strict: false, bytes,
+		analyse(project) {
+			if (project === "a.json") throw new Error("failed start");
+			if (project === "b.json") return undefined;
+			return { configPath: project, sourceFiles: [], nodes: [], edges: [] };
+		},
+	});
+	expect(result.analysis?.projects.map(p => p.status)).toEqual(["operational-error", "operational-error", "success"]);
+	expect(result.analysis?.projects[2].diagnostics).toEqual([]);
+	expect(JSON.parse(result.output).diagnostics).toMatchObject([
+		{ project: "a.json", path: "/projects/1", code: "ANALYSIS_FAILED", message: "failed start" },
+		{ project: "b.json", path: "/projects/2", code: "ANALYSIS_FAILED" },
 	]);
 });

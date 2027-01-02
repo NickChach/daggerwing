@@ -28,6 +28,7 @@ export type Relationship = (typeof relationshipKinds)[number];
 
 export const stages = ["invocation", "parse", "structure", "semantics", "analysis", "binding"] as const;
 export type Diagnostic = {
+	project?: string;
 	stage: (typeof stages)[number];
 	code: string;
 	severity: "info" | "warning" | "error";
@@ -136,7 +137,7 @@ export type Unresolved = Location & { from?: string } & (
 export type Graph = {
 	configPath: string;
 	sourceFiles: string[];
-	nodes: { id: string; kind: Kind; name: string; file?: string }[];
+	nodes: { id: string; kind: Kind; name: string; file?: string; line?: number; column?: number }[];
 	edges: { from: string; to: string; kind: Relationship; evidence: Evidence[] }[];
 	unresolved?: Unresolved[];
 	callImplementations?: (CallRange & CallImplementation)[];
@@ -148,6 +149,17 @@ export type Graph = {
 		line?: number;
 		column?: number;
 	}[];
+};
+
+export type ProjectAnalysis = {
+	project: string;
+	pointer: string;
+	diagnostics: Diagnostic[];
+} & ({ status: "success"; graph: Graph } | { status: "operational-error"; graph?: never });
+
+export type Analysis = {
+	consistency: { input: "live"; commonSnapshot: "unverified" };
+	projects: ProjectAnalysis[];
 };
 
 export type MappingResult = {

@@ -27,7 +27,7 @@ function diagnosticOrder(a: Diagnostic, b: Diagnostic) {
 }
 
 const diagnosticFields = new Set<string>([
-	"stage", "code", "severity", "message", "path", "file", "line", "column", "constraint",
+	"stage", "code", "severity", "message", "project", "path", "file", "line", "column", "constraint",
 	"dimension", "interface", "candidates", "coverageGap", "origin",
 ] satisfies (keyof Diagnostic)[]);
 
