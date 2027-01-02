@@ -129,10 +129,13 @@ const graph = z
 			}
 		}
 		for (const edge of g.edges) {
-			const source = nodes.get(edge.from);
-			if (!source || !nodes.has(edge.to)) return false;
+			const source = nodes.get(edge.from), target = nodes.get(edge.to);
+			if (!source || !target) return false;
 			if (source.file !== undefined && !files.has(source.file)) return false;
-			if (edge.evidence.some((site) => !files.has(site.file))) return false;
+			if (edge.kind === "IMPORTS") {
+				if (source.kind !== "file" || (target.kind !== "file" && target.kind !== "package")) return false;
+				if (edge.evidence.some((site) => site.file !== source.file)) return false;
+			} else if (edge.evidence.some((site) => !files.has(site.file))) return false;
 		}
 		return g.unresolved.every((site) =>
 			files.has(site.file) && (site.from === undefined || nodes.get(site.from)?.file === site.file),

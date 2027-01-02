@@ -21,7 +21,8 @@ function evidence(root: string, project: string) {
 	};
 }
 
-type Failure = "exit" | "malformed" | "mismatch" | "reference" | "coordinate" | "reversed";
+type Failure = "exit" | "malformed" | "mismatch" | "reference" | "coordinate" | "reversed"
+	| "import-source" | "import-target" | "import-site";
 
 function fixture(lab: Lab, failures: Record<string, Failure> = {}) {
 	const root = mkdtempSync(join(lab.base, "collection-"));
@@ -33,6 +34,17 @@ function fixture(lab: Lab, failures: Record<string, Failure> = {}) {
 		const failure = failures[project];
 		if (failure === "mismatch") graph.configPath = join(root, project === a ? b : a);
 		if (failure === "reference") graph.edges[0].to = "absent";
+		if (failure === "import-source" || failure === "import-target") {
+			const edge = graph.edges[0];
+			const endpoint = failure === "import-source" ? "from" : "to";
+			graph.nodes.push({ id: "load", kind: "function", name: "load", file: edge[endpoint], line: 1, column: 1 });
+			edge[endpoint] = "load";
+		}
+		if (failure === "import-site") {
+			// A valid first site must not mask a later site in another inventoried file.
+			const edge = graph.edges[0];
+			edge.evidence.push({ ...edge.evidence[0], file: edge.to, line: 2 });
+		}
 		if (failure === "coordinate") graph.edges[0].evidence[0].column = 0;
 		if (failure === "reversed") graph.unresolved = [{
 			kind: "CALLS", destination: "dynamic", reason: "no-local-target",
@@ -158,6 +170,9 @@ export async function collection(lab: Lab, build: string) {
 		["MP-44 malformed JSON", { [a]: "malformed" }],
 		["MP-45 wrong configuration", { [a]: "mismatch" }],
 		["MP-45 dangling edge", { [a]: "reference" }],
+		["MP-45 import from a function", { [a]: "import-source" }],
+		["MP-45 import targeting a function", { [a]: "import-target" }],
+		["MP-45 import evidence from a different inventoried file", { [a]: "import-site" }],
 		["MP-45 invalid coordinate", { [a]: "coordinate" }],
 		["MP-46 all failed", { [a]: "malformed", [b]: "exit" }],
 		["MP-43 later failure", { [b]: "mismatch" }],
