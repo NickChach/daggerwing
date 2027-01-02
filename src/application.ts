@@ -1,6 +1,6 @@
 import { check } from "./conformance.ts";
-import { analysisDiagnostics, inspect } from "./mapping.ts";
-import type { Analysis, ProjectAnalysis, Command, Diagnostic, Evaluation, Graph, MappingResult, Status } from "./model.ts";
+import { analysisDiagnostics, inspect, mapProjects } from "./mapping.ts";
+import type { Analysis, ProjectAnalysis, SharedMapping, Command, Diagnostic, Evaluation, Graph, MappingResult, Status } from "./model.ts";
 import { validate, type Policy } from "./policy.ts";
 import { formatReport } from "./reporting.ts";
 
@@ -18,8 +18,8 @@ function collect(
 		try {
 			const graph = analyse(project, diagnostics, true);
 			if (graph) {
-				analysisDiagnostics(policy, root, graph, diagnostics);
-				outcomes.push({ project, pointer, diagnostics, status: "success", graph });
+				const gaps = analysisDiagnostics(policy, root, graph, diagnostics);
+				outcomes.push({ project, pointer, diagnostics, status: "success", graph, gaps });
 				continue;
 			}
 			if (!diagnostics.some(d => d.severity === "error"))
@@ -50,9 +50,10 @@ export function run(request: Invocation) {
 	const diagnostics: Diagnostic[] = [];
 	let version: number | null = null;
 	let analysis: Analysis | undefined;
+	let mapping: SharedMapping | undefined;
 	function finish(status: Status, result?: MappingResult, evaluations?: Evaluation[]) {
 		const output = formatReport(request.command, status, version, diagnostics, result, evaluations, request.human);
-		return { status, output, analysis };
+		return { status, output, analysis, mapping };
 	}
 	if ("error" in request) {
 		diagnostics.push(request.error);
@@ -72,7 +73,9 @@ export function run(request: Invocation) {
 				for (const issue of outcome.diagnostics)
 					diagnostics.push({ ...issue, project: outcome.project, path: issue.path ?? outcome.pointer });
 			}
-			// Collection alone cannot establish a successful inspection or check.
+			mapping = mapProjects(policy, request.root, analysis);
+			if (mapping) diagnostics.push(...mapping.diagnostics);
+			// Inventory binding alone cannot establish a successful inspection or check.
 			if (analysis.projects.every(p => p.status === "success")) {
 				diagnostics.push({
 					stage: "analysis", severity: "error", code: "AGGREGATE_REPORT_UNAVAILABLE", path: "/projects",

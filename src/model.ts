@@ -151,11 +151,13 @@ export type Graph = {
 	}[];
 };
 
+export type InventoryGaps = { unbounded: boolean; missing: Set<string> };
+
 export type ProjectAnalysis = {
 	project: string;
 	pointer: string;
 	diagnostics: Diagnostic[];
-} & ({ status: "success"; graph: Graph } | { status: "operational-error"; graph?: never });
+} & ({ status: "success"; graph: Graph; gaps: InventoryGaps } | { status: "operational-error"; graph?: never });
 
 export type Analysis = {
 	consistency: { input: "live"; commonSnapshot: "unverified" };
@@ -174,6 +176,45 @@ export type MappingResult = {
 		entryPoints: { file: string; state: "bound" | "invalid" | "missing" | "planned" | "undetermined" }[];
 	}[];
 	selections: { constraint: string; side: "from" | "to"; matches: number; uncertain: number }[];
+};
+
+export type SourceMembership = {
+	project: string;
+	identity: "unique" | "collision";
+	sourceIds: string[];
+};
+
+export type ArchitecturalFile = FileBinding & {
+	file: string;
+	scope: FileRecord["scope"];
+	projects: SourceMembership[];
+	policyOwnership: Ownership | null;
+};
+
+export type Destination = FileBinding & {
+	file: string;
+	state: "governed" | "outside-governance" | "undetermined";
+	gapProjects: string[];
+};
+
+export type ProjectBindings = {
+	bySource: ReadonlyMap<string, FileRecord>;
+	members: MappingResult["members"];
+	gaps: InventoryGaps;
+	destination: (nodeId: string, site: Evidence) => Destination | undefined;
+};
+
+export type SharedMapping = {
+	files: ArchitecturalFile[];
+	projects: ReadonlyMap<string, ProjectBindings>;
+	members: MappingResult["members"];
+	classifications: MappingResult["classifications"];
+	summary: MappingResult["summary"] & {
+		sourceMemberships: number;
+		sharedFiles: number;
+		coverage: "complete" | "partial";
+	};
+	diagnostics: Diagnostic[];
 };
 
 export type Endpoint = { id: string; kind: Kind; name: string; path?: string; record?: FileRecord };

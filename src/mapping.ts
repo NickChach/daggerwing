@@ -1,155 +1,21 @@
 import { isAbsolute } from "node:path";
-import { alternatives, declaration, normal, type Policy } from "./policy.ts";
-import type { Classification, Diagnostic, FileRecord, Graph, MappingResult, Ownership } from "./model.ts";
-import { included, matches, rebase } from "./mapping/paths.ts";
+import { normal, type Policy } from "./policy.ts";
+import type { Diagnostic, FileRecord, Graph, InventoryGaps, MappingResult } from "./model.ts";
+import { included, rebase } from "./mapping/paths.ts";
 import { contentGaps } from "./mapping/content.ts";
-import { agreement, select } from "./mapping/selectors.ts";
+import { classify, inventory, possibleBinding, scopeOf, summarise } from "./mapping/inventory.ts";
+import { select } from "./mapping/selectors.ts";
 
 export { normal };
+export { mapProjects } from "./mapping/projects.ts";
 export { rebase, included } from "./mapping/paths.ts";
 export { evaluate, agreement } from "./mapping/selectors.ts";
-
-function scopeOf(file: string, scope: Policy["scope"]): FileRecord["scope"] {
-	if (file === ".." || file.startsWith("../")) return "outside-root";
-	if (matches(file, scope?.exclude)) return "excluded";
-	if (scope?.include && !matches(file, scope.include)) return "not-included";
-	return "governed";
-}
-function ownerOf(file: string, components: [string, Policy["components"][string]][]): Ownership {
-	const candidates = components.filter(([, rule]) => included(file, rule)).map(([id]) => id);
-	return { state: candidates.length === 1 ? "assigned" : candidates.length ? "ambiguous" : "unassigned", candidates };
-}
-
-function inventory(p: Policy, root: string, g: Graph, issues: Diagnostic[]) {
-	const bySource = new Map<string, FileRecord>();
-	const counts = new Map<string, number>();
-	for (const id of new Set(g.sourceFiles)) {
-		const file = rebase(root, g.configPath, id);
-		counts.set(file, (counts.get(file) ?? 0) + 1);
-		bySource.set(id, {
-			file,
-			scope: scopeOf(file, p.scope),
-			ownership: null,
-			classifications: Object.create(null),
-			declarations: [],
-		});
-	}
-	for (const n of g.nodes) if (n.file && declaration(n.kind)) bySource.get(n.file)?.declarations.push(n.id);
-	const components = Object.entries(p.components);
-	const collisions = new Set<string>();
-	for (const [id, f] of bySource) {
-		const { file } = f;
-		if (counts.get(file)! > 1) {
-			f.sourceId = id;
-			if (!collisions.has(file))
-				issues.push({
-					stage: "binding",
-					code: "PATH_COLLISION",
-					severity: "error",
-					file,
-					message: "Distinct source identities share this path.",
-				});
-			collisions.add(file);
-			if (f.scope === "governed") f.ownership = { state: "collision", candidates: [] };
-			continue;
-		}
-		if (f.scope !== "governed") continue;
-		f.ownership = ownerOf(file, components);
-		const { state, candidates } = f.ownership;
-		if (state === "ambiguous")
-			issues.push({
-				stage: "binding",
-				code: "AMBIGUOUS_OWNER",
-				severity: "error",
-				file,
-				candidates,
-				message: "Multiple components match this file.",
-			});
-		const severity = p.scope?.unassigned ?? "warning";
-		if (state === "unassigned" && severity !== "ignore")
-			issues.push({
-				stage: "binding",
-				code: "UNASSIGNED_FILE",
-				severity,
-				file,
-				message: "No component matches this file.",
-			});
-	}
-	return bySource;
-}
-
-type Dimension = NonNullable<Policy["classifications"]>[string];
-
-function classifier(d: Dimension) {
-	const values = Object.entries(d.values);
-	return (file: string, ownership: Ownership): Classification => {
-		const candidates = values.filter(([, v]) => included(file, v)).map(([key]) => key);
-		const required = d.requiredFor;
-		let state: Classification["state"];
-		if (candidates.length) state = candidates.length === 1 ? "assigned" : "ambiguous";
-		else if (!required || matches(file, required.exclude)) state = "absent";
-		else {
-			const applies = required.component ? agreement(ownership, alternatives(required.component)) : true;
-			state = applies === undefined ? "undetermined" : applies ? "missing" : "absent";
-		}
-		return { state, candidates };
-	};
-}
-
-// Evaluate policy predicates conditionally on a missing file being present.
-// No binding is published for the path.
-function possibleBinding(p: Policy, file: string) {
-	if (scopeOf(file, p.scope) !== "governed") return undefined;
-	const ownership = ownerOf(file, Object.entries(p.components));
-	const classifications = Object.fromEntries(Object.entries(p.classifications ?? {}).map(([id, dimension]) =>
-		[id, classifier(dimension)(file, ownership)]));
-	return { ownership, classifications, possibleOnly: true as const };
-}
-
-function classify(p: Policy, files: FileRecord[], issues: Diagnostic[]) {
-	return Object.entries(p.classifications ?? {}).map(([id, d]) => {
-		const counts = { id, assigned: 0, absent: 0, missing: 0, ambiguous: 0, undetermined: 0 };
-		const classifyFile = classifier(d);
-		for (const { file, ownership, classifications } of files) {
-			if (!ownership) continue;
-			const { state, candidates } = classifyFile(file, ownership);
-			classifications[id] = { state, candidates };
-			counts[state]++;
-			const base = { stage: "binding", file, dimension: id, path: "/classifications/" + id } as const;
-			if (state === "ambiguous")
-				issues.push({
-					...base,
-					code: "CLASSIFICATION_CONFLICT",
-					severity: "error",
-					candidates,
-					message: "Multiple classification values match.",
-				});
-			if (state === "missing")
-				issues.push({
-					...base,
-					code: "REQUIRED_VALUE_MISSING",
-					severity: "error",
-					message: "Required classification has no matching value.",
-				});
-			if (state === "undetermined")
-				issues.push({
-					...base,
-					code: "UNCERTAIN_COVERAGE",
-					severity: "warning",
-					coverageGap: true,
-					message: "Ownership is needed to decide classification coverage.",
-				});
-		}
-		return counts;
-	});
-}
 
 export type Bindings = MappingResult & {
 	bySource: ReadonlyMap<string, FileRecord>;
 	gaps: InventoryGaps;
 	content: ReturnType<typeof contentGaps>;
 };
-type InventoryGaps = { unbounded: boolean; missing: Set<string> };
 function interfaces(p: Policy, files: FileRecord[], gaps: InventoryGaps, issues: Diagnostic[]) {
 	const paths = new Map(files.map((f) => [f.file, f]));
 	return Object.entries(p.interfaces ?? {}).map(([id, api]) => {
@@ -273,21 +139,7 @@ export function inspect(
 		});
 	const bySource = inventory(p, root, g, issues);
 	const files = [...bySource.values()];
-	const summary = {
-		sourceFiles: files.length,
-		governedFiles: 0,
-		assignedFiles: 0,
-		unassignedFiles: 0,
-		ambiguousFiles: 0,
-		collisionFiles: 0,
-	};
-	const members = new Map(Object.entries(p.components).map(([id]) => [id, [] as string[]]));
-	for (const f of files) {
-		if (!f.ownership) continue;
-		summary.governedFiles++;
-		summary[`${f.ownership.state}Files`]++;
-		if (f.ownership.state === "assigned") members.get(f.ownership.candidates[0])!.push(f.file);
-	}
+	const { summary, members } = summarise(p, files);
 	if (!summary.governedFiles)
 		issues.push({
 			stage: "binding",

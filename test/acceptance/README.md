@@ -169,14 +169,14 @@ uses the real compiler overlap fixture and injects recorded graphs through
 Application for controlled identity, classification and gap cases. Single-project
 controls check the collision and gap fixtures before requiring shared mapping.
 
-The `map` helper in `multi-project/bindings.ts` assumes an in-memory
+The `map` helper in `multi-project/bindings.ts` reads the in-memory
 `run(...).mapping` with aggregate files, summary, members, classification
 totals and diagnostics. Each file lists its project memberships. The
 `projects` map supplies local source records, members, gaps and a
 `destination(nodeId, site)` lookup for each context. The tests expect a
 confirmed file destination to carry its rebased path, membership state,
 binding and relevant gap projects. Guesses and packages have no confirmed
-file destination. Adapt the helper if the internal representation differs.
+file destination.
 
 MP-67 checks that the clean project can still bind the target independently.
 Rule verdicts, aggregate exits and version 2 rendering belong to later tickets.

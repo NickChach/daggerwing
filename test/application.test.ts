@@ -134,6 +134,7 @@ test.each(["inspect", "check"] as const)("%s never silently falls back to one pr
 	expect(result.status).toBe("operational-error");
 	expect(JSON.parse(result.output).diagnostics).toMatchObject([
 		{ stage: "analysis", code: "AGGREGATE_REPORT_UNAVAILABLE", path: "/projects" },
+		{ stage: "binding", code: "UNASSIGNED_FILE", file: "app/app.ts", severity: "warning" },
 	]);
 });
 
@@ -156,4 +157,31 @@ test("project failures retain their authored pointers and do not leak into later
 		{ project: "a.json", path: "/projects/1", code: "ANALYSIS_FAILED", message: "failed start" },
 		{ project: "b.json", path: "/projects/2", code: "ANALYSIS_FAILED" },
 	]);
+});
+
+test("failed projects leave unknown targets open without overriding scope or known membership", () => {
+	const bytes = Buffer.from(JSON.stringify({
+		version: 1, projects: ["a.json", "b.json"], scope: { exclude: ["vendor/**"] },
+		components: { app: { include: ["**"] } }, constraints: [],
+	}));
+	const request = { command: "inspect", root: "/workspace", strict: true, bytes } as const;
+	const result = run({
+		...request,
+		analyse(project) {
+			if (project === "a.json") return undefined;
+			return {
+				configPath: project, sourceFiles: ["main.ts"], edges: [],
+				nodes: ["main.ts", "missing.ts", "vendor/lib.ts"].map(file => ({ id: file, file, name: file, kind: "file" as const })),
+			};
+		},
+	});
+	const mapping = result.mapping!;
+	expect(mapping.summary).toMatchObject({ coverage: "partial", sourceFiles: 1, sourceMemberships: 1 });
+	expect([...mapping.projects.keys()]).toEqual(["b.json"]);
+	const local = mapping.projects.get("b.json")!;
+	const site = { file: "main.ts", line: 1, column: 1 };
+	expect(local.destination("main.ts", site)).toMatchObject({ state: "governed", gapProjects: [] });
+	expect(local.destination("missing.ts", site)).toMatchObject({ state: "undetermined", gapProjects: ["a.json"], ownership: null });
+	expect(local.destination("vendor/lib.ts", site)).toMatchObject({ state: "outside-governance", gapProjects: [], ownership: null });
+	expect(run({ ...request, analyse: () => undefined }).mapping).toBeUndefined();
 });
